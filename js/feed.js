@@ -29,10 +29,14 @@
         const others = feed.filter(s => s.phone !== me && s.items && s.items.length);
         const circle = (inner, label, onclick, ring, extra = '') => `<button class="story" onclick="${onclick}"><span class="story-ring${ring ? ' active' : ''}">${inner}${extra}</span><span class="story-name">${escapeHtml(label)}</span></button>`;
         const av = (name, url) => `<span class="story-avatar">${url ? `<img src="${escapeHtml(url)}" alt="">` : escapeHtml((name || '?').charAt(0).toUpperCase())}</span>`;
-        box.innerHTML = circle(av(APP.user?.name, APP.user?.avatarUrl), 'A minha história', mine ? `viewStatusFeed('${me}')` : 'openNewStatusModal()', !!mine, '<span class="story-plus" onclick="event.stopPropagation();openNewStatusModal()">+</span>')
-            + others.map(s => circle(av(s.name, s.avatarUrl), s.name.split(' ')[0], `viewStatusFeed(${JSON.stringify(s.phone).replace(/"/g, '&quot;')})`, true)).join('');
+        box.innerHTML = circle(av(APP.user?.name, APP.user?.avatarUrl), 'A minha história', mine ? `feedStoryView('${me}')` : 'feedStoryNew()', !!mine, '<span class="story-plus" onclick="event.stopPropagation();feedStoryNew()">+</span>')
+            + others.map(s => circle(av(s.name, s.avatarUrl), s.name.split(' ')[0], `feedStoryView(${JSON.stringify(s.phone).replace(/"/g, '&quot;')})`, true)).join('');
     }
     window.renderFeedStories = renderStories;
+    // Funções próprias (e não openNewStatusModal/viewStatusFeed diretamente no onclick)
+    // para não duplicar os seletores dos botões dos Estados.
+    window.feedStoryNew = () => openNewStatusModal();
+    window.feedStoryView = (phone) => viewStatusFeed(phone);
     socket.on('statuses_update', () => setTimeout(renderStories, 0));
 
     window.openFeedScreen = function () {
