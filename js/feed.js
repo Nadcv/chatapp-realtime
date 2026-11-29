@@ -5,7 +5,7 @@
 // e a publicação guarda só o link. Usa o APP, socket, escapeHtml, timeAgo e
 // closeModal de js/app.js (scripts clássicos, partilham o âmbito global).
 (function () {
-    const FEED = { posts: [], loading: false, hasMore: true, reactions: ['❤️', '😂', '😮', '😢', '🔥', '👏'], media: null, mediaUploads: true, commentsPostId: null, observer: null, videoObserver: null };
+    const FEED = { cache: {}, query: '', mode: null, posts: [], loading: false, hasMore: true, reactions: ['❤️', '😂', '😮', '😢', '🔥', '👏'], media: null, mediaUploads: true, commentsPostId: null, observer: null, videoObserver: null };
     const icon = (name, size) => (window.uiIcon ? window.uiIcon(name, size) : '');
     const authHeaders = (json) => Object.assign({ 'x-auth-token': APP.token || '' }, json ? { 'Content-Type': 'application/json' } : {});
     async function api(url, opts = {}) {
@@ -69,13 +69,18 @@
         sentinel.textContent = 'A carregar…';
         try {
             const last = FEED.posts[FEED.posts.length - 1];
-            const data = await api('/api/feed?limit=8' + (last ? '&before=' + encodeURIComponent(last.createdAt) : ''), { headers: authHeaders() });
+            const data = FEED.mode === 'saved'
+                ? Object.assign(await api('/api/feed/saved', { headers: authHeaders() }), { hasMore: false })
+                : await api('/api/feed?limit=8' + (last ? '&before=' + encodeURIComponent(last.createdAt) : '') + (FEED.query ? '&q=' + encodeURIComponent(FEED.query) : ''), { headers: authHeaders() });
             FEED.reactions = data.reactions || FEED.reactions;
             FEED.mediaUploads = data.mediaUploads !== false;
             FEED.hasMore = !!data.hasMore;
             data.posts.forEach(p => { FEED.posts.push(p); document.getElementById('feedList').insertAdjacentHTML('beforeend', postHtml(p)); });
             observeVideos();
-            if (!FEED.posts.length) document.getElementById('feedList').innerHTML = '<div class="feed-empty">Ainda não há publicações.<br>Publica a primeira, ou adiciona contactos para veres o que eles partilham. 💜</div>';
+            if (!FEED.posts.length) document.getElementById('feedList').innerHTML = FEED.mode === 'saved'
+                ? '<div class="feed-empty">Ainda não guardaste nenhuma publicação.<br>Toca em 🔖 numa publicação para a guardar aqui.</div>'
+                : FEED.query ? `<div class="feed-empty">Nada encontrado para “${escapeHtml(FEED.query)}”.</div>`
+                : '<div class="feed-empty">Ainda não há publicações.<br>Publica a primeira, ou adiciona contactos para veres o que eles partilham. 💜</div>';
             sentinel.textContent = FEED.hasMore ? '' : (FEED.posts.length ? 'Não há mais publicações' : '');
         } catch (err) {
             sentinel.textContent = '⚠️ ' + err.message;
@@ -105,39 +110,53 @@
         const right = p.commentCount ? `<span class="feed-comment-count" onclick="openFeedComments('${p.id}')" style="cursor:pointer;">${p.commentCount} comentário${p.commentCount === 1 ? '' : 's'}</span>` : '';
         return left + right;
     }
-    function postHtml(p) {
+    // Texto da publicação: escapado, com #hashtags e @menções clicáveis.
+    function formatFeedText(text) {
+        return escapeHtml(text)
+            .replace(/(^|[\s(])(#[\p{L}\p{N}_]{2,40})/gu, (m, pre, tag) => `${pre}<span class="feed-hashtag" onclick="searchFeed('${tag.toLowerCase()}')">${tag}</span>`)
+            .replace(/(^|[\s(])@([a-z0-9_]{3,30})/gi, (m, pre, u) => `${pre}<span class="feed-mention">@${u}</span>`);
+    }
+    window.formatFeedText = formatFeedText;
+    function postHtml(p, opts = {}) {
+        FEED.cache[p.id] = p;
         const media = !p.media ? '' : p.media.type === 'video'
             ? `<div class="feed-media"><video src="${escapeHtml(p.media.url)}" playsinline muted loop controls preload="metadata"></video></div>`
             : `<div class="feed-media"><img src="${escapeHtml(p.media.url)}" loading="lazy" alt=""></div>`;
         const reacted = p.myReaction;
-        return `<div class="feed-card" id="post_${p.id}" data-post-id="${p.id}">
-            <div class="feed-card-head">${avatarHtml(p.author)}
-                <div class="feed-author"><b>${escapeHtml(p.author.name)}</b><span>${escapeHtml(timeAgo(p.createdAt))}</span></div>
+        const authorClick = `openUserProfile('${escapeHtml(p.author.phone)}')`;
+        return `<div class="feed-card"${opts.noId ? '' : ` id="post_${p.id}"`} data-post-id="${p.id}">
+            <div class="feed-card-head"><span class="feed-author-link" onclick="${authorClick}">${avatarHtml(p.author)}</span>
+                <div class="feed-author"><b class="feed-author-link" onclick="${authorClick}">${escapeHtml(p.author.name)}</b><span>${escapeHtml(timeAgo(p.createdAt))}</span></div>
+                <button class="feed-save-btn${p.saved ? ' saved' : ''}" onclick="toggleSavePost('${p.id}')" aria-label="${p.saved ? 'Guardado' : 'Guardar'}" title="${p.saved ? 'Guardado' : 'Guardar'}">${icon('bookmark', 20) || '🔖'}</button>
                 <button class="feed-menu-btn" onclick="feedPostMenu('${p.id}')" aria-label="Opções">${icon('more', 20) || '⋯'}</button>
             </div>
-            ${p.text ? `<div class="feed-text">${escapeHtml(p.text)}</div>` : ''}
+            ${p.text ? `<div class="feed-text">${formatFeedText(p.text)}</div>` : ''}
             ${media}
             <div class="feed-summary">${summaryHtml(p)}</div>
             <div class="feed-actions">
                 <button class="feed-like${reacted ? ' reacted' : ''}" onclick="toggleFeedLike('${p.id}')" oncontextmenu="event.preventDefault();showFeedReactions('${p.id}')">
                     ${reacted && reacted !== '❤️' ? `<span style="font-size:18px;">${reacted}</span>` : icon('heart', 19)}<span>${reacted ? 'Gostei' : 'Gosto'}</span></button>
-                <button class="feed-react-btn" onclick="showFeedReactions('${p.id}')" aria-label="Reagir">${icon('smile', 19)}<span>Reagir</span></button>
+                <button class="feed-react-btn" onclick="showFeedReactions('${p.id}', this)" aria-label="Reagir">${icon('smile', 19)}<span>Reagir</span></button>
                 <button class="feed-comment-btn" onclick="openFeedComments('${p.id}')">${icon('comment', 19)}<span>Comentar</span></button>
+                <button class="feed-share-btn" onclick="openSharePost('${p.id}')" aria-label="Partilhar">${icon('send', 19)}<span>Partilhar</span></button>
             </div>
         </div>`;
     }
     function rerenderPost(p) {
         const i = FEED.posts.findIndex(x => x.id === p.id);
         if (i >= 0) FEED.posts[i] = p;
-        const el = document.getElementById('post_' + p.id);
-        if (!el) return;
-        const video = el.querySelector('video');
-        const wasPlaying = video && !video.paused;
-        // Só atualiza o resumo e os botões (não recarrega a foto/vídeo).
-        const tmp = document.createElement('div'); tmp.innerHTML = postHtml(p);
-        el.querySelector('.feed-summary').replaceWith(tmp.querySelector('.feed-summary'));
-        el.querySelector('.feed-actions').replaceWith(tmp.querySelector('.feed-actions'));
-        if (wasPlaying) video.play().catch(() => {});
+        FEED.cache[p.id] = p;
+        // A mesma publicação pode estar no feed, no perfil e no detalhe: atualiza todas.
+        document.querySelectorAll(`.feed-card[data-post-id="${p.id}"]`).forEach(el => {
+            const video = el.querySelector('video');
+            const wasPlaying = video && !video.paused;
+            // Só atualiza o resumo e os botões (não recarrega a foto/vídeo).
+            const tmp = document.createElement('div'); tmp.innerHTML = postHtml(p, { noId: true });
+            el.querySelector('.feed-summary').replaceWith(tmp.querySelector('.feed-summary'));
+            el.querySelector('.feed-actions').replaceWith(tmp.querySelector('.feed-actions'));
+            el.querySelector('.feed-save-btn').replaceWith(tmp.querySelector('.feed-save-btn'));
+            if (wasPlaying) video.play().catch(() => {});
+        });
     }
 
     // ---------- gostos e reações ----------
@@ -148,12 +167,12 @@
         } catch (err) { alert('⚠️ ' + err.message); }
     }
     window.toggleFeedLike = function (postId) {
-        const p = FEED.posts.find(x => x.id === postId);
+        const p = FEED.cache[postId] || FEED.posts.find(x => x.id === postId);
         react(postId, p && p.myReaction ? null : '❤️');
     };
-    window.showFeedReactions = function (postId) {
+    window.showFeedReactions = function (postId, btn) {
         document.querySelectorAll('.feed-reaction-picker').forEach(x => x.remove());
-        const actions = document.querySelector(`#post_${postId} .feed-actions`);
+        const actions = (btn && btn.closest('.feed-actions')) || document.querySelector(`#post_${postId} .feed-actions`);
         if (!actions) return;
         const picker = document.createElement('div');
         picker.className = 'feed-reaction-picker';
@@ -267,14 +286,14 @@
 
     // ---------- menu da publicação: apagar / denunciar ----------
     window.feedPostMenu = async function (postId) {
-        const p = FEED.posts.find(x => x.id === postId);
+        const p = FEED.cache[postId] || FEED.posts.find(x => x.id === postId);
         if (!p) return;
         if (p.mine || APP.user?.isAdmin) {
             if (!confirm(p.mine ? 'Apagar esta publicação?' : 'Apagar esta publicação (administrador)?')) return;
             try {
                 await api('/api/feed/' + postId, { method: 'DELETE', headers: authHeaders() });
                 FEED.posts = FEED.posts.filter(x => x.id !== postId);
-                document.getElementById('post_' + postId)?.remove();
+                document.querySelectorAll(`.feed-card[data-post-id="${postId}"]`).forEach(el => el.remove());
             } catch (err) { alert('⚠️ ' + err.message); }
             return;
         }
@@ -322,6 +341,155 @@
             if (p) { p.commentCount = data.commentCount; rerenderPost(p); }
         } catch (err) { input.value = text; alert('⚠️ ' + err.message); }
     };
+
+    // ---------- pesquisa, #hashtags e guardados ----------
+    function setMode(label) {
+        const bar = document.getElementById('feedModeBar');
+        if (!bar) return;
+        bar.style.display = label ? 'flex' : 'none';
+        document.getElementById('feedModeLabel').textContent = label || '';
+    }
+    window.searchFeed = function (q) {
+        q = String(q || '').trim();
+        if (!document.getElementById('feedScreen').classList.contains('active')) openFeedScreen();
+        closeModal('modalPostDetail'); closeUserProfile();
+        FEED.mode = null; FEED.query = q.toLowerCase();
+        document.getElementById('feedSearchInput').value = q;
+        document.getElementById('feedTags').innerHTML = '';
+        setMode(q ? (q.startsWith('#') ? `Publicações com ${q}` : `Resultados para “${q}”`) : '');
+        refreshFeed();
+    };
+    window.loadTrendingTags = async function () {
+        const box = document.getElementById('feedTags');
+        try {
+            const data = await api('/api/feed/hashtags', { headers: authHeaders() });
+            box.innerHTML = (data.hashtags || []).map(h => `<button class="feed-tag-chip" onclick="searchFeed('${escapeHtml(h.tag)}')">${escapeHtml(h.tag)} <small>${h.count}</small></button>`).join('');
+        } catch (e) { box.innerHTML = ''; }
+    };
+    window.showSavedPosts = function () {
+        FEED.mode = 'saved'; FEED.query = '';
+        document.getElementById('feedSearchInput').value = '';
+        setMode('🔖 Publicações guardadas');
+        refreshFeed();
+    };
+    window.clearFeedMode = function () {
+        FEED.mode = null; FEED.query = '';
+        document.getElementById('feedSearchInput').value = '';
+        document.getElementById('feedTags').innerHTML = '';
+        setMode('');
+        refreshFeed();
+    };
+    window.toggleSavePost = async function (postId) {
+        try {
+            const data = await api(`/api/feed/${postId}/save`, { method: 'POST', headers: authHeaders(true), body: '{}' });
+            const p = FEED.cache[postId];
+            if (p) { p.saved = data.saved; rerenderPost(p); }
+            if (FEED.mode === 'saved' && !data.saved) { document.querySelectorAll(`#feedList .feed-card[data-post-id="${postId}"]`).forEach(el => el.remove()); FEED.posts = FEED.posts.filter(x => x.id !== postId); }
+        } catch (err) { alert('⚠️ ' + err.message); }
+    };
+
+    // ---------- partilhar numa conversa ----------
+    window.openSharePost = function (postId) {
+        const p = FEED.cache[postId];
+        if (!p) return;
+        FEED.sharing = p;
+        const chats = (APP.chats || []).filter(c => c.type !== 'ai');
+        document.getElementById('sharePostChats').innerHTML = chats.length
+            ? chats.map(c => `<button class="share-post-chat" onclick="sharePostTo('${escapeHtml(c.id)}')">${escapeHtml(c.name)}</button>`).join('')
+            : '<p style="color:var(--text-secondary);">Ainda não tens conversas.</p>';
+        document.getElementById('modalSharePost').classList.add('active');
+    };
+    window.sharePostTo = function (chatId) {
+        const p = FEED.sharing;
+        if (!p) return;
+        closeModal('modalSharePost'); closeModal('modalPostDetail'); closeUserProfile(); closeFeedScreen();
+        openChat(chatId);
+        const text = `📰 Publicação de ${p.author.name}${p.text ? ': “' + p.text.slice(0, 300) + '”' : ''}${p.media ? '\n' + p.media.url : ''}`;
+        const input = document.getElementById('messageInput');
+        input.value = text;
+        input.focus();
+    };
+
+    // ---------- perfil de uma pessoa ----------
+    window.openUserProfile = async function (phone) {
+        const screen = document.getElementById('userProfileScreen');
+        const head = document.getElementById('userProfileHeader');
+        const grid = document.getElementById('userProfileGrid');
+        head.innerHTML = '<p class="feed-empty">A carregar…</p>'; grid.innerHTML = '';
+        screen.classList.add('active');
+        try {
+            const data = await api('/api/profile/' + encodeURIComponent(phone), { headers: authHeaders() });
+            const pr = data.profile;
+            FEED.profilePosts = data.posts;
+            head.innerHTML = `<div class="feed-avatar up-avatar">${pr.avatarUrl ? `<img src="${escapeHtml(pr.avatarUrl)}" alt="">` : escapeHtml(pr.name.charAt(0).toUpperCase())}</div>
+                <div class="up-name">${escapeHtml(pr.name)}</div>${pr.username ? `<div class="up-username">@${escapeHtml(pr.username)}</div>` : ''}
+                <div class="up-count"><b>${pr.postsCount}</b> publicaç${pr.postsCount === 1 ? 'ão' : 'ões'}</div>
+                ${pr.mine ? '' : `<button class="btn-small up-message" onclick="profileOpenChat('${escapeHtml(pr.phone)}')">💬 Mensagem</button>`}`;
+            grid.innerHTML = data.posts.length ? data.posts.map(p => {
+                FEED.cache[p.id] = p;
+                const inner = p.media ? (p.media.type === 'video'
+                    ? `<video src="${escapeHtml(p.media.url)}#t=0.1" muted playsinline preload="metadata"></video><span class="up-tile-badge">▶</span>`
+                    : `<img src="${escapeHtml(p.media.url)}" loading="lazy" alt="">`) : `<span class="up-tile-text">${escapeHtml(p.text.slice(0, 90))}</span>`;
+                return `<button class="up-tile" data-post-id="${p.id}" onclick="openPostDetail('${p.id}')">${inner}</button>`;
+            }).join('') : '<p class="feed-empty" style="grid-column:1/-1;">Ainda sem publicações.</p>';
+        } catch (err) { head.innerHTML = `<p class="feed-empty">⚠️ ${escapeHtml(err.message)}</p>`; }
+    };
+    window.closeUserProfile = function () {
+        document.getElementById('userProfileScreen')?.classList.remove('active');
+    };
+    window.profileOpenChat = function (phone) {
+        closeUserProfile(); closeFeedScreen();
+        const chat = (APP.chats || []).find(c => c.phone === phone);
+        if (chat) openChat(chat.id); else startChatWithFoundUser(phone);
+    };
+    window.openPostDetail = function (postId) {
+        const p = FEED.cache[postId];
+        if (!p) return;
+        document.getElementById('postDetailBody').innerHTML = postHtml(p, { noId: true });
+        document.getElementById('modalPostDetail').classList.add('active');
+    };
+
+    // ---------- notificações ----------
+    const NOTIF_ICON = { feed_reaction: '❤️', feed_comment: '💬', mention: '@', rail_alert: '🚆' };
+    function setNotifBadge(n) {
+        const b = document.getElementById('notifBadge');
+        if (!b) return;
+        b.textContent = n > 99 ? '99+' : String(n);
+        b.style.display = n > 0 ? 'block' : 'none';
+    }
+    async function refreshNotifBadge() {
+        if (!APP.token) return;
+        try { const data = await api('/api/notifications', { headers: authHeaders() }); setNotifBadge(data.unread); } catch (e) {}
+    }
+    window.refreshNotifBadge = refreshNotifBadge;
+    window.openNotifications = async function () {
+        const list = document.getElementById('notifList');
+        list.innerHTML = '<p class="feed-empty">A carregar…</p>';
+        document.getElementById('modalNotifications').classList.add('active');
+        try {
+            const data = await api('/api/notifications', { headers: authHeaders() });
+            list.innerHTML = data.notifications.length ? data.notifications.map(n => `<button class="notif-item${n.read ? '' : ' unread'}" onclick="openNotification('${n.id}','${n.type}','${escapeHtml(n.postId || '')}')">
+                <span class="notif-icon">${NOTIF_ICON[n.type] || '🔔'}</span>
+                <span class="notif-text">${escapeHtml(n.text)}<small>${escapeHtml(timeAgo(n.createdAt))}</small></span></button>`).join('')
+                : '<p class="feed-empty">Sem notificações por agora. 🎉</p>';
+            if (data.unread) { await api('/api/notifications/read', { method: 'POST', headers: authHeaders(true), body: '{}' }); setNotifBadge(0); }
+        } catch (err) { list.innerHTML = `<p class="feed-empty">⚠️ ${escapeHtml(err.message)}</p>`; }
+    };
+    window.openNotification = async function (id, type, postId) {
+        closeModal('modalNotifications');
+        if (type === 'rail_alert') { openRailSafetyScreen(); switchRailSafetyTab('alerts'); return; }
+        if (!postId) return;
+        if (!document.getElementById('feedScreen').classList.contains('active')) openFeedScreen();
+        if (type === 'feed_comment' || type === 'mention') { openFeedComments(postId); return; }
+        const p = FEED.cache[postId];
+        if (p) openPostDetail(postId);
+    };
+    socket.on('notification_new', (n) => {
+        setNotifBadge(n.unread || 1);
+        if (document.getElementById('modalNotifications').classList.contains('active')) openNotifications();
+    });
+    socket.on('connect', () => setTimeout(refreshNotifBadge, 1200));
+    setTimeout(refreshNotifBadge, 2500);
 
     // ---------- tempo real ----------
     socket.on('feed_new_post', () => {

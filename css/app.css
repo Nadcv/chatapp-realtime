@@ -1523,3 +1523,41 @@
 .caption-request-bar button { border: 0; border-radius: 9px; padding: 7px 14px; font-weight: 700; cursor: pointer; }
 .caption-accept { background: #7c5cff; color: #fff; }
 .caption-decline { background: rgba(255,255,255,.15); color: #fff; }
+
+/* ==================== NOTIFICAÇÕES, PERFIL, GUARDADOS, PESQUISA ==================== */
+.notif-badge { position: absolute; top: 2px; right: 2px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #ef4444; color: #fff; font-size: 10px; font-weight: 800; line-height: 17px; text-align: center; }
+.notif-list { max-height: 60vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.notif-item { display: flex; gap: 10px; align-items: flex-start; text-align: left; background: var(--bg-tertiary); border: 0; border-radius: 12px; padding: 10px; color: var(--text-primary); cursor: pointer; font-size: 14px; }
+.notif-item.unread { background: rgba(124,92,255,.16); box-shadow: inset 3px 0 0 #7c5cff; }
+.notif-icon { font-size: 20px; flex: 0 0 auto; width: 26px; text-align: center; }
+.notif-text { flex: 1; line-height: 1.35; }
+.notif-text small { display: block; color: var(--text-secondary); font-size: 11px; margin-top: 2px; }
+.feed-search-row { display: flex; gap: 8px; padding: 0 10px 8px; }
+.feed-search-row input { flex: 1; min-width: 0; }
+.feed-saved-btn { flex: 0 0 auto; white-space: nowrap; }
+.feed-tags { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 10px 8px; }
+.feed-tag-chip { background: rgba(124,92,255,.15); color: #8b6cff; border: 0; border-radius: 14px; padding: 5px 10px; font-weight: 700; cursor: pointer; font-size: 13px; }
+.feed-tag-chip small { color: var(--text-secondary); font-weight: 400; }
+.feed-mode-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 10px 10px; background: rgba(124,92,255,.12); border-radius: 12px; padding: 8px 10px; color: var(--text-primary); font-weight: 700; font-size: 14px; }
+.feed-hashtag { color: #8b6cff; font-weight: 600; cursor: pointer; }
+.feed-mention { color: #3b82f6; font-weight: 600; }
+.feed-author-link { cursor: pointer; }
+.feed-save-btn { background: none; border: 0; color: var(--text-secondary); cursor: pointer; padding: 6px; border-radius: 8px; }
+.feed-save-btn.saved { color: #7c5cff; }
+.feed-save-btn.saved .ui-icon { fill: currentColor; }
+.feed-actions > button { padding: 8px 4px; font-size: 13px; }
+.up-header { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 12px; text-align: center; }
+.up-avatar { width: 88px; height: 88px; font-size: 34px; margin-bottom: 6px; }
+.up-name { font-size: 20px; font-weight: 800; color: var(--text-primary); }
+.up-username { color: var(--text-secondary); font-size: 14px; }
+.up-count { color: var(--text-primary); font-size: 14px; margin-top: 4px; }
+.up-message { margin-top: 8px; background: #7c5cff !important; color: #fff !important; font-weight: 700; }
+.up-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 0 2px 20px; }
+.up-tile { position: relative; aspect-ratio: 1; border: 0; padding: 0; background: var(--bg-tertiary); overflow: hidden; cursor: pointer; }
+.up-tile img, .up-tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.up-tile-text { display: flex; align-items: center; justify-content: center; height: 100%; padding: 8px; font-size: 12px; color: var(--text-primary); background: linear-gradient(145deg, rgba(124,92,255,.25), rgba(236,72,153,.18)); line-height: 1.3; overflow: hidden; }
+.up-tile-badge { position: absolute; top: 6px; right: 6px; color: #fff; font-size: 12px; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
+.post-detail-modal { max-width: 560px; max-height: 90vh; overflow-y: auto; }
+.post-detail-modal .feed-card { margin: 0 0 10px; }
+.share-post-chats { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; margin-top: 8px; }
+.share-post-chat { text-align: left; background: var(--bg-tertiary); color: var(--text-primary); border: 0; border-radius: 10px; padding: 10px 12px; cursor: pointer; font-size: 14px; }

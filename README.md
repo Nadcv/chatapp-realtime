@@ -215,6 +215,22 @@ endereços novos (rtpafrica.rtp.pt) e, em último caso, o RSS do Google Notícia
   quem bloqueou). Usa o reconhecimento de fala do browser (Chrome/Android e
   Safari recente no iPhone); onde não existir, ainda se veem as da outra pessoa.
 
+### 🔔 Notificações, perfil, guardados e #hashtags
+- **🔔 Sino no topo** com o número de notificações por ler: reações e comentários
+  nas tuas publicações, menções `@nome` no feed e avisos das linhas que segues.
+  Tocar numa notificação abre os comentários, a publicação ou os avisos. As
+  reações repetidas da mesma pessoa juntam-se numa só. `notifications.json`
+  (últimas 100 por pessoa, espelhado no MongoDB); `GET /api/notifications`,
+  `POST /api/notifications/read`.
+- **Perfil**: tocar no nome ou na foto de alguém no feed abre o perfil com a
+  grelha das publicações (só para quem pode ver essa pessoa); tocar numa abre-a,
+  com gosto, reações e comentários. `GET /api/profile/:telefone`.
+- **🔖 Guardar** publicações (lista "Guardados" no topo do feed, `saved.json`) e
+  **↗ Partilhar** numa conversa (abre a conversa com a publicação pronta a enviar).
+- **#hashtags e @menções** clicáveis/destacadas; **pesquisa** no feed por texto,
+  nome ou `#hashtag`, com sugestões das hashtags mais usadas.
+  `GET /api/feed?q=…`, `GET /api/feed/hashtags`.
+
 ## Roadmap (próximos passos)
 - [ ] **Domínio próprio** (ex.: `nadio.pt`/`nadio.app`, ~1–10 €/ano) — pago,
   fica para mais tarde. Com ele: endereço sem "onrender.com" e o Resend passa a

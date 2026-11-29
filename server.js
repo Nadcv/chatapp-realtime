@@ -405,7 +405,7 @@ const MIRRORED_FILES = new Set([
   'muted.json', 'archived.json', 'pinned-chats.json', 'blocked.json', 'broadcasts.json',
   'folders.json', 'tourism-favorites.json', 'shopping-list.json', 'reminders.json',
   'recurring-expenses.json', 'scheduled-calls.json', 'roadalerts.json',
-  'price-alerts.json', 'travel-history.json', 'reports.json', 'stats.json', 'posts.json', 'rail-follow.json'
+  'price-alerts.json', 'travel-history.json', 'reports.json', 'stats.json', 'posts.json', 'rail-follow.json', 'notifications.json', 'saved.json'
 ]);
 // Gravações seguidas do mesmo ficheiro (ex.: várias chamadas a terminar) são
 // juntadas numa só ida ao MongoDB, no máximo uma a cada MIRROR_DEBOUNCE_MS.
@@ -494,7 +494,7 @@ async function connectDatabase() {
   // histórico de chamadas, agendamento, silenciar...) usam sempre ficheiro
   // local; com o MongoDB ligado, esse ficheiro é antes reposto a partir da
   // cópia guardada lá (ver "ESPELHO NO MONGODB" acima).
-  const loadFileOnlyStores = () => { loadPinsLocal(); loadDisappearingLocal(); loadStatusesLocal(); loadCallLogLocal(); loadScheduledLocal(); loadMutedLocal(); loadAlertsLocal(); loadArchivedLocal(); loadBlockedLocal(); loadBroadcastsLocal(); loadFoldersLocal(); loadTourismFavoritesLocal(); loadShoppingListLocal(); loadRemindersLocal(); loadRecurringExpensesLocal(); loadScheduledCallsLocal(); loadPinnedChatsLocal(); loadPriceAlertsLocal(); loadTravelHistoryLocal(); loadReportsLocal(); loadStatsLocal(); loadPostsLocal(); loadRailFollowLocal(); };
+  const loadFileOnlyStores = () => { loadPinsLocal(); loadDisappearingLocal(); loadStatusesLocal(); loadCallLogLocal(); loadScheduledLocal(); loadMutedLocal(); loadAlertsLocal(); loadArchivedLocal(); loadBlockedLocal(); loadBroadcastsLocal(); loadFoldersLocal(); loadTourismFavoritesLocal(); loadShoppingListLocal(); loadRemindersLocal(); loadRecurringExpensesLocal(); loadScheduledCallsLocal(); loadPinnedChatsLocal(); loadPriceAlertsLocal(); loadTravelHistoryLocal(); loadReportsLocal(); loadStatsLocal(); loadPostsLocal(); loadRailFollowLocal(); loadNotificationsLocal(); };
   if (!MONGO_URI) {
     console.log('⚠️ AVISO: MONGO_URI não definida. A usar ficheiros locais — os dados apagam a cada novo deploy.');
     loadFileOnlyStores();
@@ -1762,6 +1762,7 @@ async function refreshRailAlerts() {
       if (railAlertsNotified.has(k)) continue;
       railAlertsNotified.add(k);
       deliverToPhone(phone, 'rail_alert', alert);
+      addNotification(phone, { type: 'rail_alert', text: `🚆 ${alert.sourceName}: ${alert.title}` });
       sendPushToPhone(phone, { title: '🚆 ' + alert.sourceName, body: alert.title }).catch(() => {});
     }
   }
@@ -5415,7 +5416,7 @@ function postForViewer(post, viewer) {
   return {
     id: post.id, text: post.text, media: post.media, createdAt: post.createdAt,
     author: { phone: post.authorPhone, name: author?.name || '—', username: author?.username || null, avatarUrl: author?.avatarUrl || null },
-    mine: post.authorPhone === viewer, reactions, myReaction,
+    mine: post.authorPhone === viewer, reactions, myReaction, saved: (savedPosts[viewer] || []).includes(post.id),
     commentCount: (post.comments || []).filter((c) => canSeePostsOf(viewer, c.phone) || c.phone === post.authorPhone).length
   };
 }
@@ -5438,15 +5439,103 @@ function isAllowedFeedMediaUrl(url) {
     return !!process.env.CLOUDINARY_UPLOAD_BASE && url.startsWith(process.env.CLOUDINARY_UPLOAD_BASE + '/');
   } catch (e) { return false; }
 }
+// ==================== NOTIFICAÇÕES, GUARDADOS, PERFIL E PESQUISA (feed) ====================
+// Notificações: gostos/reações e comentários nas tuas publicações, menções @ no
+// feed e avisos das linhas que segues. Guardadas por pessoa (as últimas 100) em
+// notifications.json; guardados em saved.json (ambos vão para o MongoDB).
+const NOTIFICATIONS_FILE = path.join(__dirname, 'notifications.json');
+const SAVED_FILE = path.join(__dirname, 'saved.json');
+let notificationsByPhone = {}; // phone -> [{ id, type, text, from, postId, emoji, createdAt, read }]
+let savedPosts = {}; // phone -> [postId]
+function loadNotificationsLocal() {
+  try { if (fs.existsSync(NOTIFICATIONS_FILE)) notificationsByPhone = JSON.parse(fs.readFileSync(NOTIFICATIONS_FILE, 'utf-8')) || {}; } catch (err) { console.error('Erro ao carregar notificações:', err.message); }
+  try { if (fs.existsSync(SAVED_FILE)) savedPosts = JSON.parse(fs.readFileSync(SAVED_FILE, 'utf-8')) || {}; } catch (err) { console.error('Erro ao carregar guardados:', err.message); }
+}
+function saveNotificationsLocal() { writeJsonFileSafe(NOTIFICATIONS_FILE, JSON.stringify(notificationsByPhone), (err) => { if (err) console.error('Erro ao salvar notificações:', err.message); }); }
+function saveSavedLocal() { writeJsonFileSafe(SAVED_FILE, JSON.stringify(savedPosts), (err) => { if (err) console.error('Erro ao salvar guardados:', err.message); }); }
+function addNotification(toPhone, n) {
+  if (!toPhone || !accounts[toPhone] || (n.from && (n.from === toPhone || isBlockedEitherWay(toPhone, n.from)))) return;
+  const item = { id: 'n_' + crypto.randomBytes(6).toString('hex'), createdAt: new Date().toISOString(), read: false, ...n };
+  const list = (notificationsByPhone[toPhone] = notificationsByPhone[toPhone] || []);
+  // Junta reações repetidas da mesma pessoa à mesma publicação (só fica a última).
+  if (n.type === 'feed_reaction') { const i = list.findIndex((x) => x.type === 'feed_reaction' && x.from === n.from && x.postId === n.postId); if (i >= 0) list.splice(i, 1); }
+  list.push(item);
+  if (list.length > 100) list.splice(0, list.length - 100);
+  saveNotificationsLocal();
+  deliverToPhone(toPhone, 'notification_new', { ...item, unread: list.filter((x) => !x.read).length });
+}
+// @nome_de_utilizador numa publicação/comentário → notifica quem foi mencionado (se puder ver a publicação).
+function notifyMentions(text, fromPhone, post, where) {
+  const names = [...new Set((String(text || '').match(/@([a-z0-9_]{3,30})/gi) || []).map((m) => m.slice(1).toLowerCase()))].slice(0, 10);
+  for (const name of names) {
+    const target = usernameIndex[name];
+    if (!target || target === fromPhone || !canSeePostsOf(target, post.authorPhone)) continue;
+    addNotification(target, { type: 'mention', from: fromPhone, postId: post.id, text: `${accounts[fromPhone].name} mencionou-te ${where}: “${String(text).slice(0, 80)}”` });
+  }
+}
+function extractHashtags(text) {
+  return [...new Set((String(text || '').match(/#[\p{L}\p{N}_]{2,40}/gu) || []).map((h) => h.toLowerCase()))];
+}
+function postMatchesQuery(post, query) {
+  if (query.startsWith('#')) return extractHashtags(post.text).includes(query);
+  return String(post.text || '').toLowerCase().includes(query) || (accounts[post.authorPhone]?.name || '').toLowerCase().includes(query);
+}
+app.get('/api/notifications', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const list = (notificationsByPhone[phone] || []).slice().reverse().map((n) => ({ ...n, fromName: n.from ? (accounts[n.from]?.name || null) : null, fromAvatar: n.from ? (accounts[n.from]?.avatarUrl || null) : null }));
+  res.json({ notifications: list, unread: list.filter((n) => !n.read).length });
+});
+app.post('/api/notifications/read', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const ids = Array.isArray(req.body?.ids) ? new Set(req.body.ids) : null;
+  (notificationsByPhone[phone] || []).forEach((n) => { if (!ids || ids.has(n.id)) n.read = true; });
+  saveNotificationsLocal();
+  res.json({ ok: true, unread: (notificationsByPhone[phone] || []).filter((n) => !n.read).length });
+});
+app.post('/api/feed/:id/save', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const post = findVisiblePost(req, res, phone); if (!post) return;
+  const list = (savedPosts[phone] = savedPosts[phone] || []);
+  const i = list.indexOf(post.id);
+  if (i >= 0) list.splice(i, 1); else list.push(post.id);
+  if (!list.length) delete savedPosts[phone];
+  saveSavedLocal();
+  res.json({ saved: i < 0 });
+});
+app.get('/api/feed/saved', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const ids = savedPosts[phone] || [];
+  const posts = ids.slice().reverse().map((id) => feedPosts.find((p) => p.id === id)).filter((p) => p && canSeePostsOf(phone, p.authorPhone)).map((p) => postForViewer(p, phone));
+  res.json({ posts });
+});
+// Perfil de uma pessoa (só se a puderes ver: tu, os teus contactos ou quem te tem nos contactos).
+app.get('/api/profile/:phone', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const target = String(req.params.phone || '');
+  const acc = accounts[target];
+  if (!acc || !canSeePostsOf(phone, target)) return res.status(404).json({ error: 'Perfil não disponível.' });
+  const posts = feedPosts.filter((p) => p.authorPhone === target).slice().reverse().map((p) => postForViewer(p, phone));
+  res.json({ profile: { phone: target, name: acc.name, username: acc.username || null, avatarUrl: acc.avatarUrl || null, country: acc.country || null, mine: target === phone, postsCount: posts.length }, posts });
+});
+// Hashtags mais usadas nas publicações que a pessoa pode ver (para sugestões na pesquisa).
+app.get('/api/feed/hashtags', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const counts = {};
+  for (const p of feedPosts.slice(-500)) if (canSeePostsOf(phone, p.authorPhone)) for (const h of extractHashtags(p.text)) counts[h] = (counts[h] || 0) + 1;
+  res.json({ hashtags: Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([tag, count]) => ({ tag, count })) });
+});
+
 app.get('/api/feed', (req, res) => {
   const phone = feedSessionPhone(req, res); if (!phone) return;
   const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 30);
   const before = req.query.before ? String(req.query.before) : null;
+  const query = String(req.query.q || '').trim().toLowerCase().slice(0, 60);
   const out = [];
   for (let i = feedPosts.length - 1; i >= 0 && out.length < limit; i--) {
     const p = feedPosts[i];
     if (before && p.createdAt >= before) continue;
     if (req.query.type === 'video' && p.media?.type !== 'video') continue; // Reels: só vídeos
+    if (query && !postMatchesQuery(p, query)) continue; // pesquisa / #hashtag
     if (canSeePostsOf(phone, p.authorPhone)) out.push(postForViewer(p, phone));
   }
   res.json({ posts: out, reactions: FEED_REACTIONS, hasMore: out.length === limit, mediaUploads: !!(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) });
@@ -5464,6 +5553,7 @@ app.post('/api/feed', rateLimit({ name: 'feed-post', windowMs: 60 * 60 * 1000, m
   feedPosts.push(post);
   savePostsLocal();
   for (const p of feedAudience(phone)) deliverToPhone(p, 'feed_new_post', { id: post.id, authorName: accounts[phone].name });
+  notifyMentions(text, phone, post, 'numa publicação');
   res.json({ post: postForViewer(post, phone) });
 });
 app.post('/api/feed/:id/react', (req, res) => {
@@ -5476,6 +5566,7 @@ app.post('/api/feed/:id/react', (req, res) => {
   if (emoji) (post.reactions[emoji] = post.reactions[emoji] || []).push(phone);
   for (const k of Object.keys(post.reactions)) if (!post.reactions[k].length) delete post.reactions[k];
   savePostsLocal();
+  if (emoji) addNotification(post.authorPhone, { type: 'feed_reaction', from: phone, postId: post.id, emoji, text: `${accounts[phone].name} reagiu ${emoji} à tua publicação`, snippet: post.text?.slice(0, 80) || '' });
   res.json({ post: postForViewer(post, phone) });
 });
 app.get('/api/feed/:id/comments', (req, res) => {
@@ -5496,6 +5587,8 @@ app.post('/api/feed/:id/comments', rateLimit({ name: 'feed-comment', windowMs: 1
   if (post.comments.length > 300) post.comments = post.comments.slice(-300);
   savePostsLocal();
   if (post.authorPhone !== phone) deliverToPhone(post.authorPhone, 'feed_new_comment', { postId: post.id, authorName: accounts[phone].name });
+  addNotification(post.authorPhone, { type: 'feed_comment', from: phone, postId: post.id, text: `${accounts[phone].name} comentou a tua publicação: “${text.slice(0, 80)}”` });
+  notifyMentions(text, phone, post, 'num comentário');
   res.json({ comment: { id: comment.id, text, createdAt: comment.createdAt, mine: true, author: { name: accounts[phone].name, avatarUrl: accounts[phone].avatarUrl || null } }, commentCount: post.comments.length });
 });
 app.delete('/api/feed/:id', (req, res) => {

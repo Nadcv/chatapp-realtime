@@ -196,6 +196,7 @@
                 </div>
             </div>
             <div class="header-actions">
+                <button class="btn-icon" id="notifBtn" onclick="openNotifications()" title="Notificações" style="position:relative;">🔔<span id="notifBadge" class="notif-badge" style="display:none;"></span></button>
                 <button class="btn-icon" id="feedBtn" onclick="openFeedScreen()" title="Feed — o que os teus contactos publicaram" style="position:relative;">🖼️<span id="feedBadge" style="display:none;position:absolute;top:4px;right:4px;width:9px;height:9px;border-radius:50%;background:var(--red);"></span></button>
                 <button class="btn-icon" onclick="openTranslatorModal()" title="Idioma do tradutor">🌐</button>
                 <button class="btn-icon" onclick="toggleMusicPlayer()" title="Música de fundo">🎵</button>
@@ -1866,6 +1867,12 @@
                 <button onclick="closeFeedScreen()" aria-label="Fechar">✖️</button>
             </div>
             <div id="feedScroll" class="feed-scroll">
+                <div class="feed-search-row">
+                    <input type="search" id="feedSearchInput" placeholder="🔍 Pesquisar no feed ou #hashtag" onkeydown="if(event.key==='Enter')searchFeed(this.value)" onfocus="loadTrendingTags()">
+                    <button class="btn-small feed-saved-btn" onclick="showSavedPosts()" title="Publicações guardadas">🔖 Guardados</button>
+                </div>
+                <div id="feedTags" class="feed-tags"></div>
+                <div id="feedModeBar" class="feed-mode-bar" style="display:none;"><span id="feedModeLabel"></span><button class="btn-small" onclick="clearFeedMode()">✕ Ver tudo</button></div>
                 <div id="feedStories" class="feed-stories" aria-label="Histórias (24 horas)"></div>
                 <div class="feed-mode-row"><button class="btn-small feed-reels-btn" onclick="openReels()">▶ Reels — vídeos em ecrã inteiro</button></div>
                 <div class="feed-composer">
@@ -1884,6 +1891,21 @@
                 <div id="feedList"></div>
                 <div id="feedSentinel" class="feed-sentinel"></div>
             </div>
+        </div>
+        <div class="location-screen" id="userProfileScreen">
+            <div class="location-header"><strong>👤 Perfil</strong><button onclick="closeUserProfile()" aria-label="Fechar">✖️</button></div>
+            <div class="feed-scroll"><div id="userProfileHeader" class="up-header"></div><div id="userProfileGrid" class="up-grid"></div></div>
+        </div>
+        <div class="modal-overlay" id="modalPostDetail" style="z-index:415;">
+            <div class="modal post-detail-modal"><div id="postDetailBody"></div><div class="modal-actions"><button class="btn-small" onclick="closeModal('modalPostDetail')">Fechar</button></div></div>
+        </div>
+        <div class="modal-overlay" id="modalSharePost" style="z-index:430;">
+            <div class="modal"><h3>↗️ Partilhar numa conversa</h3><div id="sharePostChats" class="share-post-chats"></div>
+                <div class="modal-actions"><button class="btn-small" onclick="closeModal('modalSharePost')">Cancelar</button></div></div>
+        </div>
+        <div class="modal-overlay" id="modalNotifications" style="z-index:425;">
+            <div class="modal notif-modal"><h3>🔔 Notificações</h3><div id="notifList" class="notif-list"></div>
+                <div class="modal-actions"><button class="btn-small" onclick="closeModal('modalNotifications')">Fechar</button></div></div>
         </div>
         <div id="reelsScreen" class="reels-screen" style="display:none;">
             <div id="reelsList" class="reels-list"></div>
