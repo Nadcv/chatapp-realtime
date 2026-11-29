@@ -197,6 +197,51 @@ Uma fonte de notícias em baixo passa a ser tentada cada vez menos vezes (10 min
 erros quando começa a falhar e depois uma vez por dia. A RTP África usa os
 endereços novos (rtpafrica.rtp.pt) e, em último caso, o RSS do Google Notícias.
 
+### Histórias, Reels, áudios traduzidos e legendas nas chamadas
+- **Histórias (24 h)** no topo do feed: círculos com anel colorido para quem tem
+  histórias ativas; são os Estados da app (o "+" cria uma nova).
+- **▶ Reels**: os vídeos do feed em ecrã inteiro, na vertical, a deslizar de um
+  para o outro; tocam sozinhos (com som se o telemóvel deixar; botão 🔊/🔇),
+  com gosto e comentários. `GET /api/feed?type=video`.
+- **🌐 Traduzir áudio** em cada mensagem de voz: o Gemini transcreve e traduz
+  para a língua de quem ouve (se o áudio já estiver nessa língua, traduz PT⇄ES);
+  mostra o original e a tradução e **🔊 Ouvir** lê a tradução com a voz do
+  telemóvel. `POST /api/translate-audio` (com sessão, a pedido).
+- **Legendas nas chamadas** (botão 💬🌐): cada pessoa escolhe a língua em que fala
+  (português, español…) e o telemóvel dela reconhece a fala nessa língua; quem
+  liga as legendas pede as da outra pessoa, que vê o pedido e decide; o texto
+  aparece enquanto se fala e a frase final chega traduzida para a língua de quem
+  lê. As legendas vão diretamente para o telefone da outra pessoa (nunca para
+  quem bloqueou). Usa o reconhecimento de fala do browser (Chrome/Android e
+  Safari recente no iPhone); onde não existir, ainda se veem as da outra pessoa.
+
+### 🔔 Notificações, perfil, guardados e #hashtags
+- **🔔 Sino no topo** com o número de notificações por ler: reações e comentários
+  nas tuas publicações, menções `@nome` no feed e avisos das linhas que segues.
+  Tocar numa notificação abre os comentários, a publicação ou os avisos. As
+  reações repetidas da mesma pessoa juntam-se numa só. `notifications.json`
+  (últimas 100 por pessoa, espelhado no MongoDB); `GET /api/notifications`,
+  `POST /api/notifications/read`.
+- **Perfil**: tocar no nome ou na foto de alguém no feed abre o perfil com a
+  grelha das publicações (só para quem pode ver essa pessoa); tocar numa abre-a,
+  com gosto, reações e comentários. `GET /api/profile/:telefone`.
+- **🔖 Guardar** publicações (lista "Guardados" no topo do feed, `saved.json`) e
+  **↗ Partilhar** numa conversa (abre a conversa com a publicação pronta a enviar).
+- **#hashtags e @menções** clicáveis/destacadas; **pesquisa** no feed por texto,
+  nome ou `#hashtag`, com sugestões das hashtags mais usadas.
+  `GET /api/feed?q=…`, `GET /api/feed/hashtags`.
+
+### 📺 Canais de TV em direto e 🔴 diretos dos utilizadores
+- **TV** (🎬 → TV): canais **oficiais e gratuitos** organizados por categorias (Notícias, Portugal, Espanha, Brasil/PALOP, Desporto, Música, Ciência), com pesquisa e ⭐ favoritos guardados no aparelho.
+  - Canais do YouTube indicados pelo **@nome**: o servidor (`GET /api/tv/resolve`) descobre qual é o direto atual, por isso o link não deixa de funcionar quando o canal recomeça a emissão. Se o canal não estiver em direto, aparece um aviso.
+  - Canais que só têm player no próprio site (RTP Play, RTVE Play, TV Brasil, Red Bull TV) abrem num botão "Abrir o direto ↗".
+  - O administrador pode acrescentar canais com "➕ Canal", indicando um link oficial do YouTube ou um site https. Ficam guardados em `tv-channels.json` e no MongoDB.
+  - Não usamos listas IPTV piratas, só fontes oficiais.
+- **Diretos** (Feed → "🔴 Fazer um direto"): transmite a câmara para os teus **contactos**. Eles recebem uma notificação e veem o direto no topo do feed.
+  - O vídeo vai por WebRTC diretamente de quem transmite para quem vê, usando os servidores TURN da app (Metered). O servidor só passa a sinalização, o chat e os ❤️.
+  - Máximo de 15 pessoas a ver ao mesmo tempo, porque cada uma usa o upload de quem transmite.
+  - Durante o direto: contador de quem está a ver, chat, corações, trocar de câmara e silenciar o microfone. Quando o direto termina, quem está a ver é avisado.
+
 ## Roadmap (próximos passos)
 - [ ] **Domínio próprio** (ex.: `nadio.pt`/`nadio.app`, ~1–10 €/ano) — pago,
   fica para mais tarde. Com ele: endereço sem "onrender.com" e o Resend passa a

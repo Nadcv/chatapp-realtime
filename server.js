@@ -405,7 +405,7 @@ const MIRRORED_FILES = new Set([
   'muted.json', 'archived.json', 'pinned-chats.json', 'blocked.json', 'broadcasts.json',
   'folders.json', 'tourism-favorites.json', 'shopping-list.json', 'reminders.json',
   'recurring-expenses.json', 'scheduled-calls.json', 'roadalerts.json',
-  'price-alerts.json', 'travel-history.json', 'reports.json', 'stats.json', 'posts.json', 'rail-follow.json'
+  'price-alerts.json', 'travel-history.json', 'reports.json', 'stats.json', 'posts.json', 'rail-follow.json', 'notifications.json', 'saved.json', 'tv-channels.json'
 ]);
 // Gravações seguidas do mesmo ficheiro (ex.: várias chamadas a terminar) são
 // juntadas numa só ida ao MongoDB, no máximo uma a cada MIRROR_DEBOUNCE_MS.
@@ -494,7 +494,7 @@ async function connectDatabase() {
   // histórico de chamadas, agendamento, silenciar...) usam sempre ficheiro
   // local; com o MongoDB ligado, esse ficheiro é antes reposto a partir da
   // cópia guardada lá (ver "ESPELHO NO MONGODB" acima).
-  const loadFileOnlyStores = () => { loadPinsLocal(); loadDisappearingLocal(); loadStatusesLocal(); loadCallLogLocal(); loadScheduledLocal(); loadMutedLocal(); loadAlertsLocal(); loadArchivedLocal(); loadBlockedLocal(); loadBroadcastsLocal(); loadFoldersLocal(); loadTourismFavoritesLocal(); loadShoppingListLocal(); loadRemindersLocal(); loadRecurringExpensesLocal(); loadScheduledCallsLocal(); loadPinnedChatsLocal(); loadPriceAlertsLocal(); loadTravelHistoryLocal(); loadReportsLocal(); loadStatsLocal(); loadPostsLocal(); loadRailFollowLocal(); };
+  const loadFileOnlyStores = () => { loadPinsLocal(); loadDisappearingLocal(); loadStatusesLocal(); loadCallLogLocal(); loadScheduledLocal(); loadMutedLocal(); loadAlertsLocal(); loadArchivedLocal(); loadBlockedLocal(); loadBroadcastsLocal(); loadFoldersLocal(); loadTourismFavoritesLocal(); loadShoppingListLocal(); loadRemindersLocal(); loadRecurringExpensesLocal(); loadScheduledCallsLocal(); loadPinnedChatsLocal(); loadPriceAlertsLocal(); loadTravelHistoryLocal(); loadReportsLocal(); loadStatsLocal(); loadPostsLocal(); loadRailFollowLocal(); loadNotificationsLocal(); loadTvChannelsLocal(); };
   if (!MONGO_URI) {
     console.log('⚠️ AVISO: MONGO_URI não definida. A usar ficheiros locais — os dados apagam a cada novo deploy.');
     loadFileOnlyStores();
@@ -1647,6 +1647,85 @@ async function fetchOverpass(key, query, ttlMs) {
   throw lastErr || new Error('Overpass indisponível.');
 }
 
+// ==================== TV EM DIRETO: CANAIS OFICIAIS ====================
+// Só transmissões oficiais e gratuitas: o YouTube oficial de cada canal ou o
+// player público do canal (RTP Play, RTVE Play…). Nada de IPTV pirata.
+// 1) /api/tv/resolve descobre o vídeo em direto atual de um canal do YouTube a
+//    partir do @nome (ou do ID do canal) — assim a app não fica presa a um vídeo
+//    que acabou. Cache de 10 minutos. YOUTUBE_BASE só para os testes.
+// 2) O administrador pode acrescentar/corrigir canais sem mexer no código
+//    (tv-channels.json, espelhado no MongoDB).
+const TV_CHANNELS_FILE = path.join(__dirname, 'tv-channels.json');
+let customTvChannels = [];
+function loadTvChannelsLocal() {
+  try { if (fs.existsSync(TV_CHANNELS_FILE)) customTvChannels = JSON.parse(fs.readFileSync(TV_CHANNELS_FILE, 'utf-8')) || []; } catch (err) { console.error('Erro ao carregar canais de TV:', err.message); }
+}
+function saveTvChannelsLocal() { writeJsonFileSafe(TV_CHANNELS_FILE, JSON.stringify(customTvChannels), (err) => { if (err) console.error('Erro ao salvar canais de TV:', err.message); }); }
+const tvResolveCache = new Map(); // chave -> { t, data }
+app.get('/api/tv/resolve', rateLimit({ name: 'tv-resolve', windowMs: 60 * 1000, max: 40, message: 'Demasiados pedidos seguidos.' }), async (req, res) => {
+  const handle = String(req.query.handle || '').trim();
+  const channelId = String(req.query.channelId || '').trim();
+  if (!/^@[\w.-]{2,60}$/.test(handle) && !/^UC[\w-]{20,30}$/.test(channelId)) return res.status(400).json({ error: 'Canal inválido.' });
+  const key = handle || channelId;
+  const cached = tvResolveCache.get(key);
+  if (cached && Date.now() - cached.t < 10 * 60 * 1000) return res.json(cached.data);
+  const base = process.env.YOUTUBE_BASE || 'https://www.youtube.com';
+  const url = handle ? `${base}/${encodeURIComponent(handle).replace('%40', '@')}/live` : `${base}/channel/${channelId}/live`;
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36', 'Accept-Language': 'pt-PT,pt;q=0.9,en;q=0.8', Cookie: 'CONSENT=YES+cb; SOCS=CAI' }, signal: AbortSignal.timeout(12000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const html = await r.text();
+    const canonical = html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})"/);
+    const videoId = canonical ? canonical[1] : null;
+    const live = !!videoId && /"isLiveNow":true|"isLive":true|\\"isLive\\":true/.test(html);
+    const data = { videoId, live };
+    tvResolveCache.set(key, { t: Date.now(), data });
+    res.json(data);
+  } catch (err) {
+    console.error(`Erro ao procurar o direto de ${key}:`, err.message);
+    res.status(502).json({ error: 'Não foi possível encontrar o direto deste canal agora.' });
+  }
+});
+app.get('/api/tv/channels', (req, res) => res.json({ channels: customTvChannels }));
+function tvAdminPhone(req, res) {
+  const token = req.headers['x-auth-token'] || req.body?.token;
+  const phone = sessions[token];
+  if (!phone || !isAdminPhone(phone)) { res.status(403).json({ error: 'Acesso restrito ao administrador.' }); return null; }
+  return phone;
+}
+const TV_CATEGORIES = ['news', 'pt', 'es', 'br', 'sport', 'music', 'science', 'kids', 'other'];
+app.post('/api/admin/tv/channels', (req, res) => {
+  if (!tvAdminPhone(req, res)) return;
+  const b = req.body || {};
+  const name = String(b.name || '').trim().slice(0, 40);
+  const link = String(b.link || '').trim();
+  if (!name || !link) return res.status(400).json({ error: 'Falta o nome ou o link do canal.' });
+  let src = null;
+  try {
+    const u = new URL(link);
+    if (u.protocol !== 'https:') throw new Error('só https');
+    const host = u.hostname.replace(/^www\.|^m\./, '');
+    if (host === 'youtube.com' || host === 'youtu.be') {
+      const h = u.pathname.match(/^\/(@[\w.-]{2,60})/); const c = u.pathname.match(/^\/channel\/(UC[\w-]{20,30})/);
+      const v = u.searchParams.get('v') || (host === 'youtu.be' ? u.pathname.slice(1) : (u.pathname.match(/^\/(?:live|embed)\/([\w-]{11})/) || [])[1]);
+      if (h) src = { handle: h[1] }; else if (c) src = { channelId: c[1] }; else if (v && /^[\w-]{11}$/.test(v)) src = { videoId: v };
+    }
+    if (!src) src = { externalUrl: u.toString() }; // site oficial do canal (abre fora da app)
+  } catch (e) { return res.status(400).json({ error: 'Link inválido (tem de começar por https://).' }); }
+  const channel = { id: 'c_' + crypto.randomBytes(5).toString('hex'), name, flag: String(b.flag || '📺').slice(0, 8), cat: TV_CATEGORIES.includes(b.cat) ? b.cat : 'other', ...src };
+  customTvChannels.push(channel);
+  saveTvChannelsLocal();
+  res.json({ channel });
+});
+app.delete('/api/admin/tv/channels/:id', (req, res) => {
+  if (!tvAdminPhone(req, res)) return;
+  const before = customTvChannels.length;
+  customTvChannels = customTvChannels.filter((c) => c.id !== req.params.id);
+  if (customTvChannels.length === before) return res.status(404).json({ error: 'Canal não encontrado.' });
+  saveTvChannelsLocal();
+  res.json({ ok: true });
+});
+
 // ==================== SEGURANÇA FERROVIÁRIA ====================
 // Nada disto impede um acidente (isso depende da via, da sinalização e de quem
 // gere a ferrovia): ajuda quem viaja ou vive perto da linha a estar mais atento
@@ -1762,6 +1841,7 @@ async function refreshRailAlerts() {
       if (railAlertsNotified.has(k)) continue;
       railAlertsNotified.add(k);
       deliverToPhone(phone, 'rail_alert', alert);
+      addNotification(phone, { type: 'rail_alert', text: `🚆 ${alert.sourceName}: ${alert.title}` });
       sendPushToPhone(phone, { title: '🚆 ' + alert.sourceName, body: alert.title }).catch(() => {});
     }
   }
@@ -5322,6 +5402,31 @@ app.post('/api/transcribe', rateLimit({ name: 'transcribe', windowMs: 15 * 60 * 
     res.json({ text: text.slice(0, 4000) || '[sem fala percetível]' });
   } catch (err) { geminiErrorResponse(res, err, 'transcrição'); }
 });
+// Áudio traduzido: o Gemini transcreve o áudio e traduz para a língua de quem
+// ouve (ex.: português ⇄ espanhol) numa só chamada. Só a pedido (botão), com sessão.
+const AUDIO_TRANSLATE_LANGS = { pt: 'português europeu', es: 'espanhol', en: 'inglês', fr: 'francês' };
+app.post('/api/translate-audio', rateLimit({ name: 'translate-audio', windowMs: 15 * 60 * 1000, max: 40, message: 'Demasiadas traduções seguidas.' }), async (req, res) => {
+  if (!requireSessionPhone(req, res)) return;
+  if (!GEMINI_API_KEY) return res.status(501).json({ error: 'A tradução de áudios precisa do assistente Gemini configurado no servidor (GEMINI_API_KEY).' });
+  const target = AUDIO_TRANSLATE_LANGS[req.body?.target] ? req.body.target : 'pt';
+  const inline = await toGeminiInlineData(req.body?.fileData, req.body?.fileType);
+  if (!inline || !/^audio\/|^video\/webm/.test(inline.mime_type)) return res.status(400).json({ error: 'Áudio inválido ou demasiado grande.' });
+  try {
+    const raw = await callGeminiOnce(
+      [{ role: 'user', parts: [{ text: `Transcreve este áudio e traduz para ${AUDIO_TRANSLATE_LANGS[target]}.` }, { inline_data: inline }] }],
+      `Recebes uma mensagem de voz de uma app de chat. Devolve APENAS um objeto JSON com: "transcript" (o que foi dito, na língua original, exatamente), "sourceLang" (código ISO 639-1 da língua falada, ex. "pt" ou "es") e "translation" (a tradução natural para ${AUDIO_TRANSLATE_LANGS[target]}; se já estiver nessa língua, repete o texto). Se não houver fala percetível, usa "[sem fala percetível]" nos dois textos.`,
+      { generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } }
+    );
+    let data = {};
+    try { data = JSON.parse(raw.replace(/^```(?:json)?|```$/g, '').trim()); } catch (e) { data = { transcript: raw, translation: raw }; }
+    res.json({
+      transcript: String(data.transcript || '').slice(0, 4000) || '[sem fala percetível]',
+      translation: String(data.translation || '').slice(0, 4000) || '[sem fala percetível]',
+      sourceLang: /^[a-z]{2}$/.test(data.sourceLang || '') ? data.sourceLang : null,
+      target
+    });
+  } catch (err) { geminiErrorResponse(res, err, 'tradução de áudio'); }
+});
 app.post('/api/smart-replies', rateLimit({ name: 'smart-replies', windowMs: 15 * 60 * 1000, max: 60, message: 'Demasiados pedidos de sugestões.' }), async (req, res) => {
   if (!requireSessionPhone(req, res)) return;
   if (!GEMINI_API_KEY) return res.status(501).json({ error: 'As respostas sugeridas precisam do assistente Gemini configurado no servidor (GEMINI_API_KEY).' });
@@ -5390,7 +5495,7 @@ function postForViewer(post, viewer) {
   return {
     id: post.id, text: post.text, media: post.media, createdAt: post.createdAt,
     author: { phone: post.authorPhone, name: author?.name || '—', username: author?.username || null, avatarUrl: author?.avatarUrl || null },
-    mine: post.authorPhone === viewer, reactions, myReaction,
+    mine: post.authorPhone === viewer, reactions, myReaction, saved: (savedPosts[viewer] || []).includes(post.id),
     commentCount: (post.comments || []).filter((c) => canSeePostsOf(viewer, c.phone) || c.phone === post.authorPhone).length
   };
 }
@@ -5413,14 +5518,127 @@ function isAllowedFeedMediaUrl(url) {
     return !!process.env.CLOUDINARY_UPLOAD_BASE && url.startsWith(process.env.CLOUDINARY_UPLOAD_BASE + '/');
   } catch (e) { return false; }
 }
+// ==================== DIRETOS (estado em memória; ver os eventos live_* no socket) ====================
+const LIVE_MAX_VIEWERS = 15;
+const lives = {}; // liveId -> { id, hostPhone, hostSocketId, title, startedAt, viewers: Map(socketId -> phone), hearts }
+function liveInfo(l) {
+  return { id: l.id, title: l.title, startedAt: l.startedAt, viewers: l.viewers.size, hearts: l.hearts,
+    host: { phone: l.hostPhone, name: accounts[l.hostPhone]?.name || '—', avatarUrl: accounts[l.hostPhone]?.avatarUrl || null } };
+}
+function leaveLive(socket, liveId) {
+  const live = lives[liveId];
+  if (!live || !live.viewers.has(socket.id)) return;
+  live.viewers.delete(socket.id);
+  socket.leave('live:' + liveId);
+  io.to(live.hostSocketId).emit('live_viewer_left', { liveId, viewerSocketId: socket.id });
+  io.to('live:' + liveId).emit('live_stats', { liveId, viewers: live.viewers.size, hearts: live.hearts });
+}
+function endLive(liveId, reason) {
+  const live = lives[liveId];
+  if (!live) return;
+  io.to('live:' + liveId).emit('live_ended', { liveId, reason });
+  io.in('live:' + liveId).socketsLeave('live:' + liveId);
+  for (const p of feedAudience(live.hostPhone)) deliverToPhone(p, 'live_ended', { liveId, reason });
+  delete lives[liveId];
+}
+
+// ==================== NOTIFICAÇÕES, GUARDADOS, PERFIL E PESQUISA (feed) ====================
+// Notificações: gostos/reações e comentários nas tuas publicações, menções @ no
+// feed e avisos das linhas que segues. Guardadas por pessoa (as últimas 100) em
+// notifications.json; guardados em saved.json (ambos vão para o MongoDB).
+const NOTIFICATIONS_FILE = path.join(__dirname, 'notifications.json');
+const SAVED_FILE = path.join(__dirname, 'saved.json');
+let notificationsByPhone = {}; // phone -> [{ id, type, text, from, postId, emoji, createdAt, read }]
+let savedPosts = {}; // phone -> [postId]
+function loadNotificationsLocal() {
+  try { if (fs.existsSync(NOTIFICATIONS_FILE)) notificationsByPhone = JSON.parse(fs.readFileSync(NOTIFICATIONS_FILE, 'utf-8')) || {}; } catch (err) { console.error('Erro ao carregar notificações:', err.message); }
+  try { if (fs.existsSync(SAVED_FILE)) savedPosts = JSON.parse(fs.readFileSync(SAVED_FILE, 'utf-8')) || {}; } catch (err) { console.error('Erro ao carregar guardados:', err.message); }
+}
+function saveNotificationsLocal() { writeJsonFileSafe(NOTIFICATIONS_FILE, JSON.stringify(notificationsByPhone), (err) => { if (err) console.error('Erro ao salvar notificações:', err.message); }); }
+function saveSavedLocal() { writeJsonFileSafe(SAVED_FILE, JSON.stringify(savedPosts), (err) => { if (err) console.error('Erro ao salvar guardados:', err.message); }); }
+function addNotification(toPhone, n) {
+  if (!toPhone || !accounts[toPhone] || (n.from && (n.from === toPhone || isBlockedEitherWay(toPhone, n.from)))) return;
+  const item = { id: 'n_' + crypto.randomBytes(6).toString('hex'), createdAt: new Date().toISOString(), read: false, ...n };
+  const list = (notificationsByPhone[toPhone] = notificationsByPhone[toPhone] || []);
+  // Junta reações repetidas da mesma pessoa à mesma publicação (só fica a última).
+  if (n.type === 'feed_reaction') { const i = list.findIndex((x) => x.type === 'feed_reaction' && x.from === n.from && x.postId === n.postId); if (i >= 0) list.splice(i, 1); }
+  list.push(item);
+  if (list.length > 100) list.splice(0, list.length - 100);
+  saveNotificationsLocal();
+  deliverToPhone(toPhone, 'notification_new', { ...item, unread: list.filter((x) => !x.read).length });
+}
+// @nome_de_utilizador numa publicação/comentário → notifica quem foi mencionado (se puder ver a publicação).
+function notifyMentions(text, fromPhone, post, where) {
+  const names = [...new Set((String(text || '').match(/@([a-z0-9_]{3,30})/gi) || []).map((m) => m.slice(1).toLowerCase()))].slice(0, 10);
+  for (const name of names) {
+    const target = usernameIndex[name];
+    if (!target || target === fromPhone || !canSeePostsOf(target, post.authorPhone)) continue;
+    addNotification(target, { type: 'mention', from: fromPhone, postId: post.id, text: `${accounts[fromPhone].name} mencionou-te ${where}: “${String(text).slice(0, 80)}”` });
+  }
+}
+function extractHashtags(text) {
+  return [...new Set((String(text || '').match(/#[\p{L}\p{N}_]{2,40}/gu) || []).map((h) => h.toLowerCase()))];
+}
+function postMatchesQuery(post, query) {
+  if (query.startsWith('#')) return extractHashtags(post.text).includes(query);
+  return String(post.text || '').toLowerCase().includes(query) || (accounts[post.authorPhone]?.name || '').toLowerCase().includes(query);
+}
+app.get('/api/notifications', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const list = (notificationsByPhone[phone] || []).slice().reverse().map((n) => ({ ...n, fromName: n.from ? (accounts[n.from]?.name || null) : null, fromAvatar: n.from ? (accounts[n.from]?.avatarUrl || null) : null }));
+  res.json({ notifications: list, unread: list.filter((n) => !n.read).length });
+});
+app.post('/api/notifications/read', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const ids = Array.isArray(req.body?.ids) ? new Set(req.body.ids) : null;
+  (notificationsByPhone[phone] || []).forEach((n) => { if (!ids || ids.has(n.id)) n.read = true; });
+  saveNotificationsLocal();
+  res.json({ ok: true, unread: (notificationsByPhone[phone] || []).filter((n) => !n.read).length });
+});
+app.post('/api/feed/:id/save', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const post = findVisiblePost(req, res, phone); if (!post) return;
+  const list = (savedPosts[phone] = savedPosts[phone] || []);
+  const i = list.indexOf(post.id);
+  if (i >= 0) list.splice(i, 1); else list.push(post.id);
+  if (!list.length) delete savedPosts[phone];
+  saveSavedLocal();
+  res.json({ saved: i < 0 });
+});
+app.get('/api/feed/saved', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const ids = savedPosts[phone] || [];
+  const posts = ids.slice().reverse().map((id) => feedPosts.find((p) => p.id === id)).filter((p) => p && canSeePostsOf(phone, p.authorPhone)).map((p) => postForViewer(p, phone));
+  res.json({ posts });
+});
+// Perfil de uma pessoa (só se a puderes ver: tu, os teus contactos ou quem te tem nos contactos).
+app.get('/api/profile/:phone', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const target = String(req.params.phone || '');
+  const acc = accounts[target];
+  if (!acc || !canSeePostsOf(phone, target)) return res.status(404).json({ error: 'Perfil não disponível.' });
+  const posts = feedPosts.filter((p) => p.authorPhone === target).slice().reverse().map((p) => postForViewer(p, phone));
+  res.json({ profile: { phone: target, name: acc.name, username: acc.username || null, avatarUrl: acc.avatarUrl || null, country: acc.country || null, mine: target === phone, postsCount: posts.length }, posts });
+});
+// Hashtags mais usadas nas publicações que a pessoa pode ver (para sugestões na pesquisa).
+app.get('/api/feed/hashtags', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const counts = {};
+  for (const p of feedPosts.slice(-500)) if (canSeePostsOf(phone, p.authorPhone)) for (const h of extractHashtags(p.text)) counts[h] = (counts[h] || 0) + 1;
+  res.json({ hashtags: Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([tag, count]) => ({ tag, count })) });
+});
+
 app.get('/api/feed', (req, res) => {
   const phone = feedSessionPhone(req, res); if (!phone) return;
   const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 30);
   const before = req.query.before ? String(req.query.before) : null;
+  const query = String(req.query.q || '').trim().toLowerCase().slice(0, 60);
   const out = [];
   for (let i = feedPosts.length - 1; i >= 0 && out.length < limit; i--) {
     const p = feedPosts[i];
     if (before && p.createdAt >= before) continue;
+    if (req.query.type === 'video' && p.media?.type !== 'video') continue; // Reels: só vídeos
+    if (query && !postMatchesQuery(p, query)) continue; // pesquisa / #hashtag
     if (canSeePostsOf(phone, p.authorPhone)) out.push(postForViewer(p, phone));
   }
   res.json({ posts: out, reactions: FEED_REACTIONS, hasMore: out.length === limit, mediaUploads: !!(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) });
@@ -5438,6 +5656,7 @@ app.post('/api/feed', rateLimit({ name: 'feed-post', windowMs: 60 * 60 * 1000, m
   feedPosts.push(post);
   savePostsLocal();
   for (const p of feedAudience(phone)) deliverToPhone(p, 'feed_new_post', { id: post.id, authorName: accounts[phone].name });
+  notifyMentions(text, phone, post, 'numa publicação');
   res.json({ post: postForViewer(post, phone) });
 });
 app.post('/api/feed/:id/react', (req, res) => {
@@ -5450,6 +5669,7 @@ app.post('/api/feed/:id/react', (req, res) => {
   if (emoji) (post.reactions[emoji] = post.reactions[emoji] || []).push(phone);
   for (const k of Object.keys(post.reactions)) if (!post.reactions[k].length) delete post.reactions[k];
   savePostsLocal();
+  if (emoji) addNotification(post.authorPhone, { type: 'feed_reaction', from: phone, postId: post.id, emoji, text: `${accounts[phone].name} reagiu ${emoji} à tua publicação`, snippet: post.text?.slice(0, 80) || '' });
   res.json({ post: postForViewer(post, phone) });
 });
 app.get('/api/feed/:id/comments', (req, res) => {
@@ -5470,6 +5690,8 @@ app.post('/api/feed/:id/comments', rateLimit({ name: 'feed-comment', windowMs: 1
   if (post.comments.length > 300) post.comments = post.comments.slice(-300);
   savePostsLocal();
   if (post.authorPhone !== phone) deliverToPhone(post.authorPhone, 'feed_new_comment', { postId: post.id, authorName: accounts[phone].name });
+  addNotification(post.authorPhone, { type: 'feed_comment', from: phone, postId: post.id, text: `${accounts[phone].name} comentou a tua publicação: “${text.slice(0, 80)}”` });
+  notifyMentions(text, phone, post, 'num comentário');
   res.json({ comment: { id: comment.id, text, createdAt: comment.createdAt, mine: true, author: { name: accounts[phone].name, avatarUrl: accounts[phone].avatarUrl || null } }, commentCount: post.comments.length });
 });
 app.delete('/api/feed/:id', (req, res) => {
@@ -5537,7 +5759,7 @@ app.get('/api/translate', async (req, res) => {
   const { text, target } = req.query;
   if (!text || !target) return res.status(400).json({ error: 'Parâmetros obrigatórios emfalta.' });
   try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(target)}&dt=t&q=${encodeURIComponent(text)}`;
+    const url = `${process.env.TRANSLATE_API_BASE || 'https://translate.googleapis.com'}/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(target)}&dt=t&q=${encodeURIComponent(text)}`; // TRANSLATE_API_BASE: só para os testes
     const r = await fetch(url);
     if (!r.ok) throw new Error('Erro na tradução');
     const data = await r.json();
@@ -9020,9 +9242,24 @@ io.on('connection', (socket) => {
     socket.emit('notes_list', notesByPhone[myPhone]);
   });
 
+  // Legendas da chamada: diretamente para o telefone da outra pessoa (chamadas
+  // 1-para-1) ou para a sala (chamadas de grupo). Texto limitado; nunca para quem bloqueou.
   socket.on('call_caption', (data) => {
-    if (!data?.roomId) return;
-    socket.to(data.roomId).emit('call_caption_received', { text: data.text, name: users[socket.id]?.name || 'Alguém' });
+    const myPhone = users[socket.id]?.phone;
+    if (!myPhone || !data) return;
+    const payload = { text: String(data.text || '').slice(0, 500), lang: /^[a-z]{2}$/.test(data.lang || '') ? data.lang : null, final: data.final !== false, name: accounts[myPhone]?.name || 'Alguém' };
+    if (!payload.text.trim()) return;
+    if (data.toPhone) {
+      if (!accounts[data.toPhone] || (blockedByPhone[data.toPhone] || []).includes(myPhone)) return;
+      deliverToPhone(data.toPhone, 'call_caption_received', payload);
+    } else if (data.roomId && socket.rooms.has(data.roomId)) {
+      socket.to(data.roomId).emit('call_caption_received', payload);
+    }
+  });
+  socket.on('call_captions_request', (data) => {
+    const myPhone = users[socket.id]?.phone;
+    if (!myPhone || !data?.toPhone || !accounts[data.toPhone] || (blockedByPhone[data.toPhone] || []).includes(myPhone)) return;
+    deliverToPhone(data.toPhone, 'call_captions_request', { name: accounts[myPhone].name });
   });
 
   socket.on('user_logout', () => {
@@ -9035,7 +9272,77 @@ io.on('connection', (socket) => {
     }
   });
 
+  // ==================== DIRETOS DOS UTILIZADORES ====================
+  // Uma pessoa transmite a câmara para os seus contactos (WebRTC de 1 para
+  // vários, ligação direta entre o telemóvel de quem transmite e o de cada
+  // pessoa que vê). Máximo LIVE_MAX_VIEWERS ao mesmo tempo, porque cada pessoa
+  // a ver gasta upload do telemóvel de quem transmite. O servidor só passa a
+  // sinalização, o chat e os corações — o vídeo não passa por aqui.
+  socket.on('live_start', (data, ack) => {
+    const myPhone = users[socket.id]?.phone;
+    if (!myPhone || !accounts[myPhone]) return ack && ack({ error: 'Sessão inválida.' });
+    for (const [id, l] of Object.entries(lives)) if (l.hostPhone === myPhone) endLive(id, 'novo direto');
+    const live = { id: 'l_' + crypto.randomBytes(6).toString('hex'), hostPhone: myPhone, hostSocketId: socket.id, title: String(data?.title || '').trim().slice(0, 80) || `Direto de ${accounts[myPhone].name}`, startedAt: new Date().toISOString(), viewers: new Map(), hearts: 0 };
+    lives[live.id] = live;
+    socket.join('live:' + live.id);
+    const info = liveInfo(live);
+    for (const p of feedAudience(myPhone)) {
+      deliverToPhone(p, 'live_started', info);
+      addNotification(p, { type: 'live', from: myPhone, liveId: live.id, text: `🔴 ${accounts[myPhone].name} está em direto: ${live.title}` });
+    }
+    log(`🔴 ${accounts[myPhone].name} começou um direto`, 'LIVE');
+    if (ack) ack({ live: info });
+  });
+  socket.on('live_list', (data, ack) => {
+    const myPhone = users[socket.id]?.phone;
+    const list = Object.values(lives).filter((l) => myPhone && canSeePostsOf(myPhone, l.hostPhone)).map(liveInfo);
+    if (ack) ack({ lives: list });
+  });
+  socket.on('live_join', (data, ack) => {
+    const myPhone = users[socket.id]?.phone;
+    const live = lives[data?.liveId];
+    if (!myPhone || !live) return ack && ack({ error: 'Este direto já terminou.' });
+    if (live.hostPhone === myPhone) return ack && ack({ error: 'Este direto é teu.' });
+    if (!canSeePostsOf(myPhone, live.hostPhone)) return ack && ack({ error: 'Só os contactos podem ver este direto.' });
+    if (!live.viewers.has(socket.id) && live.viewers.size >= LIVE_MAX_VIEWERS) return ack && ack({ error: `Este direto já tem ${LIVE_MAX_VIEWERS} pessoas a ver (o máximo).` });
+    live.viewers.set(socket.id, myPhone);
+    socket.join('live:' + live.id);
+    io.to(live.hostSocketId).emit('live_viewer_joined', { liveId: live.id, viewerSocketId: socket.id, name: accounts[myPhone].name });
+    io.to('live:' + live.id).emit('live_stats', { liveId: live.id, viewers: live.viewers.size, hearts: live.hearts });
+    if (ack) ack({ live: liveInfo(live) });
+  });
+  socket.on('live_signal', (data) => {
+    const live = lives[data?.liveId];
+    if (!live || !data.to) return;
+    const isHost = socket.id === live.hostSocketId;
+    const isViewer = live.viewers.has(socket.id);
+    // Só entre quem transmite e quem está a ver este direto.
+    if ((isHost && live.viewers.has(data.to)) || (isViewer && data.to === live.hostSocketId)) {
+      io.to(data.to).emit('live_signal', { liveId: live.id, from: socket.id, data: data.data });
+    }
+  });
+  socket.on('live_chat', (data) => {
+    const live = lives[data?.liveId];
+    const myPhone = users[socket.id]?.phone;
+    if (!live || !myPhone || (socket.id !== live.hostSocketId && !live.viewers.has(socket.id))) return;
+    const text = String(data.text || '').trim().slice(0, 200);
+    if (!text) return;
+    io.to('live:' + live.id).emit('live_chat', { liveId: live.id, name: accounts[myPhone].name, text, host: socket.id === live.hostSocketId });
+  });
+  socket.on('live_heart', (data) => {
+    const live = lives[data?.liveId];
+    if (!live || (socket.id !== live.hostSocketId && !live.viewers.has(socket.id))) return;
+    live.hearts++;
+    io.to('live:' + live.id).emit('live_heart', { liveId: live.id, hearts: live.hearts });
+  });
+  socket.on('live_leave', (data) => leaveLive(socket, data?.liveId));
+  socket.on('live_end', (data) => {
+    const live = lives[data?.liveId];
+    if (live && live.hostSocketId === socket.id) endLive(live.id, 'terminado');
+  });
+
   socket.on('disconnect', () => {
+    for (const [id, l] of Object.entries(lives)) { if (l.hostSocketId === socket.id) endLive(id, 'ligação perdida'); else if (l.viewers.has(socket.id)) leaveLive(socket, id); }
     const user = users[socket.id];
     if (user) {
       user.rooms.forEach((room) => socket.to(room).emit('user_left', user.name));

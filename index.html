@@ -196,6 +196,7 @@
                 </div>
             </div>
             <div class="header-actions">
+                <button class="btn-icon" id="notifBtn" onclick="openNotifications()" title="Notificações" style="position:relative;">🔔<span id="notifBadge" class="notif-badge" style="display:none;"></span></button>
                 <button class="btn-icon" id="feedBtn" onclick="openFeedScreen()" title="Feed — o que os teus contactos publicaram" style="position:relative;">🖼️<span id="feedBadge" style="display:none;position:absolute;top:4px;right:4px;width:9px;height:9px;border-radius:50%;background:var(--red);"></span></button>
                 <button class="btn-icon" onclick="openTranslatorModal()" title="Idioma do tradutor">🌐</button>
                 <button class="btn-icon" onclick="toggleMusicPlayer()" title="Música de fundo">🎵</button>
@@ -1866,6 +1867,15 @@
                 <button onclick="closeFeedScreen()" aria-label="Fechar">✖️</button>
             </div>
             <div id="feedScroll" class="feed-scroll">
+                <div class="feed-search-row">
+                    <input type="search" id="feedSearchInput" placeholder="🔍 Pesquisar no feed ou #hashtag" onkeydown="if(event.key==='Enter')searchFeed(this.value)" onfocus="loadTrendingTags()">
+                    <button class="btn-small feed-saved-btn" onclick="showSavedPosts()" title="Publicações guardadas">🔖 Guardados</button>
+                </div>
+                <div id="feedTags" class="feed-tags"></div>
+                <div id="feedModeBar" class="feed-mode-bar" style="display:none;"><span id="feedModeLabel"></span><button class="btn-small" onclick="clearFeedMode()">✕ Ver tudo</button></div>
+                <div class="live-row"><button class="btn-small live-start-btn" onclick="startLive()">🔴 Fazer um direto</button><div id="feedLives" class="feed-lives"></div></div>
+                <div id="feedStories" class="feed-stories" aria-label="Histórias (24 horas)"></div>
+                <div class="feed-mode-row"><button class="btn-small feed-reels-btn" onclick="openReels()">▶ Reels — vídeos em ecrã inteiro</button></div>
                 <div class="feed-composer">
                     <textarea id="feedText" rows="2" maxlength="2000" placeholder="Em que estás a pensar?"></textarea>
                     <div id="feedMediaPreview" class="feed-media-preview" style="display:none;"></div>
@@ -1883,7 +1893,46 @@
                 <div id="feedSentinel" class="feed-sentinel"></div>
             </div>
         </div>
-        <div class="modal-overlay" id="modalFeedComments" style="z-index:210;">
+        <div class="location-screen" id="userProfileScreen">
+            <div class="location-header"><strong>👤 Perfil</strong><button onclick="closeUserProfile()" aria-label="Fechar">✖️</button></div>
+            <div class="feed-scroll"><div id="userProfileHeader" class="up-header"></div><div id="userProfileGrid" class="up-grid"></div></div>
+        </div>
+        <div class="modal-overlay" id="modalPostDetail" style="z-index:415;">
+            <div class="modal post-detail-modal"><div id="postDetailBody"></div><div class="modal-actions"><button class="btn-small" onclick="closeModal('modalPostDetail')">Fechar</button></div></div>
+        </div>
+        <div class="modal-overlay" id="modalSharePost" style="z-index:430;">
+            <div class="modal"><h3>↗️ Partilhar numa conversa</h3><div id="sharePostChats" class="share-post-chats"></div>
+                <div class="modal-actions"><button class="btn-small" onclick="closeModal('modalSharePost')">Cancelar</button></div></div>
+        </div>
+        <div class="modal-overlay" id="modalNotifications" style="z-index:425;">
+            <div class="modal notif-modal"><h3>🔔 Notificações</h3><div id="notifList" class="notif-list"></div>
+                <div class="modal-actions"><button class="btn-small" onclick="closeModal('modalNotifications')">Fechar</button></div></div>
+        </div>
+        <!-- ============ DIRETOS — ver js/live.js ============ -->
+        <div id="liveScreen" class="live-screen" style="display:none;">
+            <video id="liveVideo" playsinline autoplay></video>
+            <div class="live-top">
+                <span class="live-badge">🔴 AO VIVO</span>
+                <span id="liveTitle" class="live-title"></span>
+                <span id="liveViewers" class="live-viewers">👁 0</span>
+                <button class="live-close" onclick="leaveOrEndLive()" aria-label="Sair">✕</button>
+            </div>
+            <div id="liveStatus" class="live-status"></div>
+            <div id="liveHearts" class="live-hearts"></div>
+            <div id="liveChat" class="live-chat"></div>
+            <div class="live-bottom">
+                <input type="text" id="liveChatInput" maxlength="200" placeholder="Escreve um comentário…" onkeydown="if(event.key==='Enter')sendLiveChat()">
+                <button class="live-heart-btn" onclick="sendLiveHeart()" aria-label="Coração">❤️</button>
+                <button class="live-host-btn" id="liveFlipBtn" onclick="flipLiveCamera()" aria-label="Virar câmara" style="display:none;">🔄</button>
+                <button class="live-host-btn" id="liveMicBtn" onclick="toggleLiveMic()" aria-label="Microfone" style="display:none;">🎙️</button>
+            </div>
+        </div>
+        <div id="reelsScreen" class="reels-screen" style="display:none;">
+            <div id="reelsList" class="reels-list"></div>
+            <button class="reels-close" onclick="closeReels()" aria-label="Fechar">✕</button>
+            <button class="reels-sound" id="reelsSoundBtn" onclick="toggleReelsSound()" aria-label="Som">🔊</button>
+        </div>
+        <div class="modal-overlay" id="modalFeedComments" style="z-index:420;">
             <div class="modal feed-comments-modal">
                 <h3>💬 Comentários</h3>
                 <div id="feedCommentsList" class="feed-comments-list"></div>
@@ -2345,10 +2394,17 @@
                 <strong>📺 TV em Direto</strong>
                 <button onclick="closeTvScreen()">✖️</button>
             </div>
-            <p style="font-size:11px;color:var(--text-secondary);text-align:center;padding:6px 12px 0;margin:0;">👉 Desliza a lista de canais abaixo para o lado com o dedo para ver mais opções</p>
+            <div class="tv-toolbar">
+                <input type="search" id="tvSearch" placeholder="🔍 Procurar canal…" oninput="renderTvChannelTabs()">
+                <button class="btn-small" id="tvFavBtn" onclick="toggleTvFavorite()" title="Favorito">☆</button>
+                <button class="btn-small" id="tvAdminAdd" onclick="adminAddTvChannel()" style="display:none;" title="Acrescentar canal (administrador)">➕ Canal</button>
+            </div>
+            <div id="tvCats" class="tv-cats"></div>
+            <p style="font-size:11px;color:var(--text-secondary);text-align:center;padding:2px 12px 0;margin:0;">👉 Desliza a lista de canais abaixo para o lado com o dedo para ver mais opções</p>
             <div id="tvTabs" style="display:flex;gap:8px;padding:8px 12px 10px;flex-shrink:0;overflow-x:auto;"></div>
             <div style="flex:1;position:relative;background:#000;">
                 <iframe id="tvFrame" style="position:absolute;inset:0;width:100%;height:100%;border:none;" src="about:blank" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+                <div id="tvInfo" class="tv-info" style="display:none;"></div>
             </div>
             <p style="font-size:11px;color:var(--text-secondary);text-align:center;padding:6px 12px;margin:0;">Transmissões oficiais, gratuitas e licenciadas — nada de canais piratas. Se um canal aparecer "offline", é porque essa emissora não está a emitir em direto no YouTube nesse preciso momento (não é um erro da app).</p>
         </div>
@@ -2639,6 +2695,7 @@
 <script src="/js/error-reporter.js"></script>
 <script src="/js/app.js"></script>
 <script src="/js/feed.js"></script>
+<script src="/js/live.js"></script>
 <script src="/js/rail-safety.js"></script>
 <script src="/js/updater.js"></script>
 <script src="/js/icons.js"></script>
