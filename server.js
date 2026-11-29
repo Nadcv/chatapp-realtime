@@ -5518,6 +5518,30 @@ function isAllowedFeedMediaUrl(url) {
     return !!process.env.CLOUDINARY_UPLOAD_BASE && url.startsWith(process.env.CLOUDINARY_UPLOAD_BASE + '/');
   } catch (e) { return false; }
 }
+// ==================== DIRETOS (estado em memória; ver os eventos live_* no socket) ====================
+const LIVE_MAX_VIEWERS = 15;
+const lives = {}; // liveId -> { id, hostPhone, hostSocketId, title, startedAt, viewers: Map(socketId -> phone), hearts }
+function liveInfo(l) {
+  return { id: l.id, title: l.title, startedAt: l.startedAt, viewers: l.viewers.size, hearts: l.hearts,
+    host: { phone: l.hostPhone, name: accounts[l.hostPhone]?.name || '—', avatarUrl: accounts[l.hostPhone]?.avatarUrl || null } };
+}
+function leaveLive(socket, liveId) {
+  const live = lives[liveId];
+  if (!live || !live.viewers.has(socket.id)) return;
+  live.viewers.delete(socket.id);
+  socket.leave('live:' + liveId);
+  io.to(live.hostSocketId).emit('live_viewer_left', { liveId, viewerSocketId: socket.id });
+  io.to('live:' + liveId).emit('live_stats', { liveId, viewers: live.viewers.size, hearts: live.hearts });
+}
+function endLive(liveId, reason) {
+  const live = lives[liveId];
+  if (!live) return;
+  io.to('live:' + liveId).emit('live_ended', { liveId, reason });
+  io.in('live:' + liveId).socketsLeave('live:' + liveId);
+  for (const p of feedAudience(live.hostPhone)) deliverToPhone(p, 'live_ended', { liveId, reason });
+  delete lives[liveId];
+}
+
 // ==================== NOTIFICAÇÕES, GUARDADOS, PERFIL E PESQUISA (feed) ====================
 // Notificações: gostos/reações e comentários nas tuas publicações, menções @ no
 // feed e avisos das linhas que segues. Guardadas por pessoa (as últimas 100) em
@@ -9248,7 +9272,77 @@ io.on('connection', (socket) => {
     }
   });
 
+  // ==================== DIRETOS DOS UTILIZADORES ====================
+  // Uma pessoa transmite a câmara para os seus contactos (WebRTC de 1 para
+  // vários, ligação direta entre o telemóvel de quem transmite e o de cada
+  // pessoa que vê). Máximo LIVE_MAX_VIEWERS ao mesmo tempo, porque cada pessoa
+  // a ver gasta upload do telemóvel de quem transmite. O servidor só passa a
+  // sinalização, o chat e os corações — o vídeo não passa por aqui.
+  socket.on('live_start', (data, ack) => {
+    const myPhone = users[socket.id]?.phone;
+    if (!myPhone || !accounts[myPhone]) return ack && ack({ error: 'Sessão inválida.' });
+    for (const [id, l] of Object.entries(lives)) if (l.hostPhone === myPhone) endLive(id, 'novo direto');
+    const live = { id: 'l_' + crypto.randomBytes(6).toString('hex'), hostPhone: myPhone, hostSocketId: socket.id, title: String(data?.title || '').trim().slice(0, 80) || `Direto de ${accounts[myPhone].name}`, startedAt: new Date().toISOString(), viewers: new Map(), hearts: 0 };
+    lives[live.id] = live;
+    socket.join('live:' + live.id);
+    const info = liveInfo(live);
+    for (const p of feedAudience(myPhone)) {
+      deliverToPhone(p, 'live_started', info);
+      addNotification(p, { type: 'live', from: myPhone, liveId: live.id, text: `🔴 ${accounts[myPhone].name} está em direto: ${live.title}` });
+    }
+    log(`🔴 ${accounts[myPhone].name} começou um direto`, 'LIVE');
+    if (ack) ack({ live: info });
+  });
+  socket.on('live_list', (data, ack) => {
+    const myPhone = users[socket.id]?.phone;
+    const list = Object.values(lives).filter((l) => myPhone && canSeePostsOf(myPhone, l.hostPhone)).map(liveInfo);
+    if (ack) ack({ lives: list });
+  });
+  socket.on('live_join', (data, ack) => {
+    const myPhone = users[socket.id]?.phone;
+    const live = lives[data?.liveId];
+    if (!myPhone || !live) return ack && ack({ error: 'Este direto já terminou.' });
+    if (live.hostPhone === myPhone) return ack && ack({ error: 'Este direto é teu.' });
+    if (!canSeePostsOf(myPhone, live.hostPhone)) return ack && ack({ error: 'Só os contactos podem ver este direto.' });
+    if (!live.viewers.has(socket.id) && live.viewers.size >= LIVE_MAX_VIEWERS) return ack && ack({ error: `Este direto já tem ${LIVE_MAX_VIEWERS} pessoas a ver (o máximo).` });
+    live.viewers.set(socket.id, myPhone);
+    socket.join('live:' + live.id);
+    io.to(live.hostSocketId).emit('live_viewer_joined', { liveId: live.id, viewerSocketId: socket.id, name: accounts[myPhone].name });
+    io.to('live:' + live.id).emit('live_stats', { liveId: live.id, viewers: live.viewers.size, hearts: live.hearts });
+    if (ack) ack({ live: liveInfo(live) });
+  });
+  socket.on('live_signal', (data) => {
+    const live = lives[data?.liveId];
+    if (!live || !data.to) return;
+    const isHost = socket.id === live.hostSocketId;
+    const isViewer = live.viewers.has(socket.id);
+    // Só entre quem transmite e quem está a ver este direto.
+    if ((isHost && live.viewers.has(data.to)) || (isViewer && data.to === live.hostSocketId)) {
+      io.to(data.to).emit('live_signal', { liveId: live.id, from: socket.id, data: data.data });
+    }
+  });
+  socket.on('live_chat', (data) => {
+    const live = lives[data?.liveId];
+    const myPhone = users[socket.id]?.phone;
+    if (!live || !myPhone || (socket.id !== live.hostSocketId && !live.viewers.has(socket.id))) return;
+    const text = String(data.text || '').trim().slice(0, 200);
+    if (!text) return;
+    io.to('live:' + live.id).emit('live_chat', { liveId: live.id, name: accounts[myPhone].name, text, host: socket.id === live.hostSocketId });
+  });
+  socket.on('live_heart', (data) => {
+    const live = lives[data?.liveId];
+    if (!live || (socket.id !== live.hostSocketId && !live.viewers.has(socket.id))) return;
+    live.hearts++;
+    io.to('live:' + live.id).emit('live_heart', { liveId: live.id, hearts: live.hearts });
+  });
+  socket.on('live_leave', (data) => leaveLive(socket, data?.liveId));
+  socket.on('live_end', (data) => {
+    const live = lives[data?.liveId];
+    if (live && live.hostSocketId === socket.id) endLive(live.id, 'terminado');
+  });
+
   socket.on('disconnect', () => {
+    for (const [id, l] of Object.entries(lives)) { if (l.hostSocketId === socket.id) endLive(id, 'ligação perdida'); else if (l.viewers.has(socket.id)) leaveLive(socket, id); }
     const user = users[socket.id];
     if (user) {
       user.rooms.forEach((room) => socket.to(room).emit('user_left', user.name));

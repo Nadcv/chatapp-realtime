@@ -1873,6 +1873,7 @@
                 </div>
                 <div id="feedTags" class="feed-tags"></div>
                 <div id="feedModeBar" class="feed-mode-bar" style="display:none;"><span id="feedModeLabel"></span><button class="btn-small" onclick="clearFeedMode()">✕ Ver tudo</button></div>
+                <div class="live-row"><button class="btn-small live-start-btn" onclick="startLive()">🔴 Fazer um direto</button><div id="feedLives" class="feed-lives"></div></div>
                 <div id="feedStories" class="feed-stories" aria-label="Histórias (24 horas)"></div>
                 <div class="feed-mode-row"><button class="btn-small feed-reels-btn" onclick="openReels()">▶ Reels — vídeos em ecrã inteiro</button></div>
                 <div class="feed-composer">
@@ -1906,6 +1907,25 @@
         <div class="modal-overlay" id="modalNotifications" style="z-index:425;">
             <div class="modal notif-modal"><h3>🔔 Notificações</h3><div id="notifList" class="notif-list"></div>
                 <div class="modal-actions"><button class="btn-small" onclick="closeModal('modalNotifications')">Fechar</button></div></div>
+        </div>
+        <!-- ============ DIRETOS — ver js/live.js ============ -->
+        <div id="liveScreen" class="live-screen" style="display:none;">
+            <video id="liveVideo" playsinline autoplay></video>
+            <div class="live-top">
+                <span class="live-badge">🔴 AO VIVO</span>
+                <span id="liveTitle" class="live-title"></span>
+                <span id="liveViewers" class="live-viewers">👁 0</span>
+                <button class="live-close" onclick="leaveOrEndLive()" aria-label="Sair">✕</button>
+            </div>
+            <div id="liveStatus" class="live-status"></div>
+            <div id="liveHearts" class="live-hearts"></div>
+            <div id="liveChat" class="live-chat"></div>
+            <div class="live-bottom">
+                <input type="text" id="liveChatInput" maxlength="200" placeholder="Escreve um comentário…" onkeydown="if(event.key==='Enter')sendLiveChat()">
+                <button class="live-heart-btn" onclick="sendLiveHeart()" aria-label="Coração">❤️</button>
+                <button class="live-host-btn" id="liveFlipBtn" onclick="flipLiveCamera()" aria-label="Virar câmara" style="display:none;">🔄</button>
+                <button class="live-host-btn" id="liveMicBtn" onclick="toggleLiveMic()" aria-label="Microfone" style="display:none;">🎙️</button>
+            </div>
         </div>
         <div id="reelsScreen" class="reels-screen" style="display:none;">
             <div id="reelsList" class="reels-list"></div>
@@ -2675,6 +2695,7 @@
 <script src="/js/error-reporter.js"></script>
 <script src="/js/app.js"></script>
 <script src="/js/feed.js"></script>
+<script src="/js/live.js"></script>
 <script src="/js/rail-safety.js"></script>
 <script src="/js/updater.js"></script>
 <script src="/js/icons.js"></script>

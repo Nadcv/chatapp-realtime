@@ -231,6 +231,17 @@ endereços novos (rtpafrica.rtp.pt) e, em último caso, o RSS do Google Notícia
   nome ou `#hashtag`, com sugestões das hashtags mais usadas.
   `GET /api/feed?q=…`, `GET /api/feed/hashtags`.
 
+### 📺 Canais de TV em direto e 🔴 diretos dos utilizadores
+- **TV** (🎬 → TV): canais **oficiais e gratuitos** organizados por categorias (Notícias, Portugal, Espanha, Brasil/PALOP, Desporto, Música, Ciência), com pesquisa e ⭐ favoritos guardados no aparelho.
+  - Canais do YouTube indicados pelo **@nome**: o servidor (`GET /api/tv/resolve`) descobre qual é o direto atual, por isso o link não deixa de funcionar quando o canal recomeça a emissão. Se o canal não estiver em direto, aparece um aviso.
+  - Canais que só têm player no próprio site (RTP Play, RTVE Play, TV Brasil, Red Bull TV) abrem num botão "Abrir o direto ↗".
+  - O administrador pode acrescentar canais com "➕ Canal", indicando um link oficial do YouTube ou um site https. Ficam guardados em `tv-channels.json` e no MongoDB.
+  - Não usamos listas IPTV piratas, só fontes oficiais.
+- **Diretos** (Feed → "🔴 Fazer um direto"): transmite a câmara para os teus **contactos**. Eles recebem uma notificação e veem o direto no topo do feed.
+  - O vídeo vai por WebRTC diretamente de quem transmite para quem vê, usando os servidores TURN da app (Metered). O servidor só passa a sinalização, o chat e os ❤️.
+  - Máximo de 15 pessoas a ver ao mesmo tempo, porque cada uma usa o upload de quem transmite.
+  - Durante o direto: contador de quem está a ver, chat, corações, trocar de câmara e silenciar o microfone. Quando o direto termina, quem está a ver é avisado.
+
 ## Roadmap (próximos passos)
 - [ ] **Domínio próprio** (ex.: `nadio.pt`/`nadio.app`, ~1–10 €/ano) — pago,
   fica para mais tarde. Com ele: endereço sem "onrender.com" e o Resend passa a

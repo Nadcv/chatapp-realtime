@@ -450,7 +450,7 @@
     };
 
     // ---------- notificações ----------
-    const NOTIF_ICON = { feed_reaction: '❤️', feed_comment: '💬', mention: '@', rail_alert: '🚆' };
+    const NOTIF_ICON = { feed_reaction: '❤️', feed_comment: '💬', mention: '@', rail_alert: '🚆', live: '🔴' };
     function setNotifBadge(n) {
         const b = document.getElementById('notifBadge');
         if (!b) return;
@@ -468,7 +468,7 @@
         document.getElementById('modalNotifications').classList.add('active');
         try {
             const data = await api('/api/notifications', { headers: authHeaders() });
-            list.innerHTML = data.notifications.length ? data.notifications.map(n => `<button class="notif-item${n.read ? '' : ' unread'}" onclick="openNotification('${n.id}','${n.type}','${escapeHtml(n.postId || '')}')">
+            list.innerHTML = data.notifications.length ? data.notifications.map(n => `<button class="notif-item${n.read ? '' : ' unread'}" onclick="openNotification('${n.id}','${n.type}','${escapeHtml(n.liveId || n.postId || '')}')">
                 <span class="notif-icon">${NOTIF_ICON[n.type] || '🔔'}</span>
                 <span class="notif-text">${escapeHtml(n.text)}<small>${escapeHtml(timeAgo(n.createdAt))}</small></span></button>`).join('')
                 : '<p class="feed-empty">Sem notificações por agora. 🎉</p>';
@@ -478,6 +478,7 @@
     window.openNotification = async function (id, type, postId) {
         closeModal('modalNotifications');
         if (type === 'rail_alert') { openRailSafetyScreen(); switchRailSafetyTab('alerts'); return; }
+        if (type === 'live') { if (typeof joinLive === 'function') joinLive(postId); return; }
         if (!postId) return;
         if (!document.getElementById('feedScreen').classList.contains('active')) openFeedScreen();
         if (type === 'feed_comment' || type === 'mention') { openFeedComments(postId); return; }

@@ -1572,3 +1572,30 @@
 .tv-info { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; text-align: center; color: #fff; padding: 20px; background: radial-gradient(circle at 50% 40%, #2a1866, #0b0720); }
 .tv-info p { color: #cfc4ff; font-size: 14px; margin: 8px 0 14px; }
 .tv-open { display: inline-block; background: #7c5cff !important; color: #fff !important; text-decoration: none; font-weight: 800; padding: 10px 18px !important; border-radius: 12px !important; }
+
+/* ==================== DIRETOS (js/live.js) ==================== */
+.live-row { display: flex; gap: 8px; align-items: center; padding: 0 10px 10px; overflow-x: auto; scrollbar-width: none; }
+.live-row::-webkit-scrollbar { display: none; }
+.live-start-btn { flex: 0 0 auto; background: #ef4444 !important; color: #fff !important; font-weight: 800; border-radius: 12px !important; padding: 8px 12px !important; }
+.feed-lives { display: flex; gap: 6px; }
+.live-chip { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; background: rgba(239,68,68,.15); color: var(--text-primary); border: 1px solid rgba(239,68,68,.5); border-radius: 16px; padding: 6px 10px; font-weight: 700; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.live-chip small { color: var(--text-secondary); font-weight: 400; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; animation: rsPulse 1s ease-in-out infinite alternate; }
+.live-screen { position: fixed; inset: 0; z-index: 440; background: #000; }
+.live-screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.live-top { position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; z-index: 2; }
+.live-badge { background: #ef4444; color: #fff; font-weight: 800; font-size: 12px; padding: 4px 8px; border-radius: 8px; flex: 0 0 auto; }
+.live-title { flex: 1; color: #fff; font-weight: 700; font-size: 14px; text-shadow: 0 1px 4px rgba(0,0,0,.8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-viewers { background: rgba(0,0,0,.5); color: #fff; font-size: 12px; padding: 4px 8px; border-radius: 8px; flex: 0 0 auto; }
+.live-close { width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(0,0,0,.5); color: #fff; font-size: 16px; cursor: pointer; flex: 0 0 auto; }
+.live-status { position: absolute; top: 40%; left: 20px; right: 20px; z-index: 2; text-align: center; color: #fff; font-weight: 700; background: rgba(0,0,0,.55); border-radius: 12px; padding: 12px; display: none; }
+.live-chat { position: absolute; left: 12px; right: 70px; bottom: calc(70px + env(safe-area-inset-bottom, 0px)); max-height: 35%; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; z-index: 2; mask-image: linear-gradient(to bottom, transparent, #000 25%); }
+.live-chat-msg { color: #fff; font-size: 14px; text-shadow: 0 1px 3px rgba(0,0,0,.9); }
+.live-chat-msg b { margin-right: 4px; }
+.live-chat-msg.host b { color: #fca5a5; }
+.live-hearts { position: absolute; right: 18px; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); width: 60px; height: 50%; pointer-events: none; z-index: 2; }
+.live-heart { position: absolute; bottom: 0; font-size: 26px; animation: liveFloat 2.2s ease-out forwards; }
+@keyframes liveFloat { 0% { transform: translateY(0) scale(.6); opacity: 1; } 100% { transform: translateY(-260px) scale(1.2); opacity: 0; } }
+.live-bottom { position: absolute; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 8px; z-index: 2; }
+.live-bottom input { flex: 1; min-width: 0; background: rgba(0,0,0,.5); color: #fff; border: 1px solid rgba(255,255,255,.3); border-radius: 22px; padding: 10px 14px; }
+.live-heart-btn, .live-host-btn { width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(0,0,0,.5); font-size: 20px; cursor: pointer; flex: 0 0 auto; }
