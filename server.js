@@ -405,7 +405,7 @@ const MIRRORED_FILES = new Set([
   'muted.json', 'archived.json', 'pinned-chats.json', 'blocked.json', 'broadcasts.json',
   'folders.json', 'tourism-favorites.json', 'shopping-list.json', 'reminders.json',
   'recurring-expenses.json', 'scheduled-calls.json', 'roadalerts.json',
-  'price-alerts.json', 'travel-history.json', 'reports.json', 'stats.json', 'posts.json', 'rail-follow.json', 'notifications.json', 'saved.json'
+  'price-alerts.json', 'travel-history.json', 'reports.json', 'stats.json', 'posts.json', 'rail-follow.json', 'notifications.json', 'saved.json', 'tv-channels.json'
 ]);
 // Gravações seguidas do mesmo ficheiro (ex.: várias chamadas a terminar) são
 // juntadas numa só ida ao MongoDB, no máximo uma a cada MIRROR_DEBOUNCE_MS.
@@ -494,7 +494,7 @@ async function connectDatabase() {
   // histórico de chamadas, agendamento, silenciar...) usam sempre ficheiro
   // local; com o MongoDB ligado, esse ficheiro é antes reposto a partir da
   // cópia guardada lá (ver "ESPELHO NO MONGODB" acima).
-  const loadFileOnlyStores = () => { loadPinsLocal(); loadDisappearingLocal(); loadStatusesLocal(); loadCallLogLocal(); loadScheduledLocal(); loadMutedLocal(); loadAlertsLocal(); loadArchivedLocal(); loadBlockedLocal(); loadBroadcastsLocal(); loadFoldersLocal(); loadTourismFavoritesLocal(); loadShoppingListLocal(); loadRemindersLocal(); loadRecurringExpensesLocal(); loadScheduledCallsLocal(); loadPinnedChatsLocal(); loadPriceAlertsLocal(); loadTravelHistoryLocal(); loadReportsLocal(); loadStatsLocal(); loadPostsLocal(); loadRailFollowLocal(); loadNotificationsLocal(); };
+  const loadFileOnlyStores = () => { loadPinsLocal(); loadDisappearingLocal(); loadStatusesLocal(); loadCallLogLocal(); loadScheduledLocal(); loadMutedLocal(); loadAlertsLocal(); loadArchivedLocal(); loadBlockedLocal(); loadBroadcastsLocal(); loadFoldersLocal(); loadTourismFavoritesLocal(); loadShoppingListLocal(); loadRemindersLocal(); loadRecurringExpensesLocal(); loadScheduledCallsLocal(); loadPinnedChatsLocal(); loadPriceAlertsLocal(); loadTravelHistoryLocal(); loadReportsLocal(); loadStatsLocal(); loadPostsLocal(); loadRailFollowLocal(); loadNotificationsLocal(); loadTvChannelsLocal(); };
   if (!MONGO_URI) {
     console.log('⚠️ AVISO: MONGO_URI não definida. A usar ficheiros locais — os dados apagam a cada novo deploy.');
     loadFileOnlyStores();
@@ -1646,6 +1646,85 @@ async function fetchOverpass(key, query, ttlMs) {
   }
   throw lastErr || new Error('Overpass indisponível.');
 }
+
+// ==================== TV EM DIRETO: CANAIS OFICIAIS ====================
+// Só transmissões oficiais e gratuitas: o YouTube oficial de cada canal ou o
+// player público do canal (RTP Play, RTVE Play…). Nada de IPTV pirata.
+// 1) /api/tv/resolve descobre o vídeo em direto atual de um canal do YouTube a
+//    partir do @nome (ou do ID do canal) — assim a app não fica presa a um vídeo
+//    que acabou. Cache de 10 minutos. YOUTUBE_BASE só para os testes.
+// 2) O administrador pode acrescentar/corrigir canais sem mexer no código
+//    (tv-channels.json, espelhado no MongoDB).
+const TV_CHANNELS_FILE = path.join(__dirname, 'tv-channels.json');
+let customTvChannels = [];
+function loadTvChannelsLocal() {
+  try { if (fs.existsSync(TV_CHANNELS_FILE)) customTvChannels = JSON.parse(fs.readFileSync(TV_CHANNELS_FILE, 'utf-8')) || []; } catch (err) { console.error('Erro ao carregar canais de TV:', err.message); }
+}
+function saveTvChannelsLocal() { writeJsonFileSafe(TV_CHANNELS_FILE, JSON.stringify(customTvChannels), (err) => { if (err) console.error('Erro ao salvar canais de TV:', err.message); }); }
+const tvResolveCache = new Map(); // chave -> { t, data }
+app.get('/api/tv/resolve', rateLimit({ name: 'tv-resolve', windowMs: 60 * 1000, max: 40, message: 'Demasiados pedidos seguidos.' }), async (req, res) => {
+  const handle = String(req.query.handle || '').trim();
+  const channelId = String(req.query.channelId || '').trim();
+  if (!/^@[\w.-]{2,60}$/.test(handle) && !/^UC[\w-]{20,30}$/.test(channelId)) return res.status(400).json({ error: 'Canal inválido.' });
+  const key = handle || channelId;
+  const cached = tvResolveCache.get(key);
+  if (cached && Date.now() - cached.t < 10 * 60 * 1000) return res.json(cached.data);
+  const base = process.env.YOUTUBE_BASE || 'https://www.youtube.com';
+  const url = handle ? `${base}/${encodeURIComponent(handle).replace('%40', '@')}/live` : `${base}/channel/${channelId}/live`;
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36', 'Accept-Language': 'pt-PT,pt;q=0.9,en;q=0.8', Cookie: 'CONSENT=YES+cb; SOCS=CAI' }, signal: AbortSignal.timeout(12000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const html = await r.text();
+    const canonical = html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})"/);
+    const videoId = canonical ? canonical[1] : null;
+    const live = !!videoId && /"isLiveNow":true|"isLive":true|\\"isLive\\":true/.test(html);
+    const data = { videoId, live };
+    tvResolveCache.set(key, { t: Date.now(), data });
+    res.json(data);
+  } catch (err) {
+    console.error(`Erro ao procurar o direto de ${key}:`, err.message);
+    res.status(502).json({ error: 'Não foi possível encontrar o direto deste canal agora.' });
+  }
+});
+app.get('/api/tv/channels', (req, res) => res.json({ channels: customTvChannels }));
+function tvAdminPhone(req, res) {
+  const token = req.headers['x-auth-token'] || req.body?.token;
+  const phone = sessions[token];
+  if (!phone || !isAdminPhone(phone)) { res.status(403).json({ error: 'Acesso restrito ao administrador.' }); return null; }
+  return phone;
+}
+const TV_CATEGORIES = ['news', 'pt', 'es', 'br', 'sport', 'music', 'science', 'kids', 'other'];
+app.post('/api/admin/tv/channels', (req, res) => {
+  if (!tvAdminPhone(req, res)) return;
+  const b = req.body || {};
+  const name = String(b.name || '').trim().slice(0, 40);
+  const link = String(b.link || '').trim();
+  if (!name || !link) return res.status(400).json({ error: 'Falta o nome ou o link do canal.' });
+  let src = null;
+  try {
+    const u = new URL(link);
+    if (u.protocol !== 'https:') throw new Error('só https');
+    const host = u.hostname.replace(/^www\.|^m\./, '');
+    if (host === 'youtube.com' || host === 'youtu.be') {
+      const h = u.pathname.match(/^\/(@[\w.-]{2,60})/); const c = u.pathname.match(/^\/channel\/(UC[\w-]{20,30})/);
+      const v = u.searchParams.get('v') || (host === 'youtu.be' ? u.pathname.slice(1) : (u.pathname.match(/^\/(?:live|embed)\/([\w-]{11})/) || [])[1]);
+      if (h) src = { handle: h[1] }; else if (c) src = { channelId: c[1] }; else if (v && /^[\w-]{11}$/.test(v)) src = { videoId: v };
+    }
+    if (!src) src = { externalUrl: u.toString() }; // site oficial do canal (abre fora da app)
+  } catch (e) { return res.status(400).json({ error: 'Link inválido (tem de começar por https://).' }); }
+  const channel = { id: 'c_' + crypto.randomBytes(5).toString('hex'), name, flag: String(b.flag || '📺').slice(0, 8), cat: TV_CATEGORIES.includes(b.cat) ? b.cat : 'other', ...src };
+  customTvChannels.push(channel);
+  saveTvChannelsLocal();
+  res.json({ channel });
+});
+app.delete('/api/admin/tv/channels/:id', (req, res) => {
+  if (!tvAdminPhone(req, res)) return;
+  const before = customTvChannels.length;
+  customTvChannels = customTvChannels.filter((c) => c.id !== req.params.id);
+  if (customTvChannels.length === before) return res.status(404).json({ error: 'Canal não encontrado.' });
+  saveTvChannelsLocal();
+  res.json({ ok: true });
+});
 
 // ==================== SEGURANÇA FERROVIÁRIA ====================
 // Nada disto impede um acidente (isso depende da via, da sinalização e de quem

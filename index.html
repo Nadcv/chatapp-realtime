@@ -2374,10 +2374,17 @@
                 <strong>📺 TV em Direto</strong>
                 <button onclick="closeTvScreen()">✖️</button>
             </div>
-            <p style="font-size:11px;color:var(--text-secondary);text-align:center;padding:6px 12px 0;margin:0;">👉 Desliza a lista de canais abaixo para o lado com o dedo para ver mais opções</p>
+            <div class="tv-toolbar">
+                <input type="search" id="tvSearch" placeholder="🔍 Procurar canal…" oninput="renderTvChannelTabs()">
+                <button class="btn-small" id="tvFavBtn" onclick="toggleTvFavorite()" title="Favorito">☆</button>
+                <button class="btn-small" id="tvAdminAdd" onclick="adminAddTvChannel()" style="display:none;" title="Acrescentar canal (administrador)">➕ Canal</button>
+            </div>
+            <div id="tvCats" class="tv-cats"></div>
+            <p style="font-size:11px;color:var(--text-secondary);text-align:center;padding:2px 12px 0;margin:0;">👉 Desliza a lista de canais abaixo para o lado com o dedo para ver mais opções</p>
             <div id="tvTabs" style="display:flex;gap:8px;padding:8px 12px 10px;flex-shrink:0;overflow-x:auto;"></div>
             <div style="flex:1;position:relative;background:#000;">
                 <iframe id="tvFrame" style="position:absolute;inset:0;width:100%;height:100%;border:none;" src="about:blank" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+                <div id="tvInfo" class="tv-info" style="display:none;"></div>
             </div>
             <p style="font-size:11px;color:var(--text-secondary);text-align:center;padding:6px 12px;margin:0;">Transmissões oficiais, gratuitas e licenciadas — nada de canais piratas. Se um canal aparecer "offline", é porque essa emissora não está a emitir em direto no YouTube nesse preciso momento (não é um erro da app).</p>
         </div>
