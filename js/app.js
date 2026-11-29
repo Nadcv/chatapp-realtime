@@ -9098,7 +9098,7 @@
                 ${topicLabel}
                 ${forwardedLabel}
                 ${replyHtml}
-                ${msg.deleted ? `<em style="opacity:0.6;">🚫 Mensagem apagada</em>` : (msg.sosAlert ? renderSosAlertMessage(msg) : (msg.poll ? renderPoll(msg) : (msg.game ? (msg.game.type === 'checkers' ? renderCheckers(msg) : (msg.game.type === 'uno' ? renderUno(msg) : (msg.game.type === 'chess' ? renderChess(msg) : (msg.game.type === 'hangman' ? renderHangman(msg) : renderGame(msg))))) : (msg.expense ? renderExpense(msg) : (msg.shoppingList ? renderSharedShoppingList(msg) : ((msg.fileData || msg.viewOnce) ? renderAttachment(msg, isSent) : renderMessageBody(msg, APP.currentChatId)))))))}${editedLabel}
+                ${msg.deleted ? `<em style="opacity:0.6;">🚫 Mensagem apagada</em>` : (msg.sosAlert ? renderSosAlertMessage(msg) : (msg.poll ? renderPoll(msg) : (msg.game ? (msg.game.type === 'checkers' ? renderCheckers(msg) : (msg.game.type === 'uno' ? renderUno(msg) : (msg.game.type === 'chess' ? renderChess(msg) : (msg.game.type === 'hangman' ? renderHangman(msg) : (msg.game.type === 'connect4' ? renderConnect4(msg) : (msg.game.type === 'quiz' ? renderQuiz(msg) : renderGame(msg))))))) : (msg.expense ? renderExpense(msg) : (msg.shoppingList ? renderSharedShoppingList(msg) : ((msg.fileData || msg.viewOnce) ? renderAttachment(msg, isSent) : renderMessageBody(msg, APP.currentChatId)))))))}${editedLabel}
                 <div id="trans_${msg.id}" style="display:${msg.translatedText ? 'block' : 'none'};margin-top:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.15);font-style:italic;color:#cfd6d9;">${msg.translatedText || ''}</div>
                 ${linkPreviewUrl ? `<div id="linkpreview_${msg.id}">${renderLinkPreviewCard(msg.linkPreview)}</div>` : ''}
                 ${reactionsHtml}
@@ -11436,7 +11436,7 @@
         closeModal('modalGameChooser');
         OPPONENT_PICKER.gameType = gameType;
         const contacts = APP.chats.filter(c => c.type === 'user');
-        const pickerTitles = { checkers: '♟️ Escolher adversário (Damas)', tictactoe: '🎯 Escolher adversário (Jogo do Galo)', chess: '♞ Escolher adversário (Xadrez)', hangman: '🔤 Escolher com quem jogar (Forca)' };
+        const pickerTitles = { checkers: '♟️ Escolher adversário (Damas)', tictactoe: '🎯 Escolher adversário (Jogo do Galo)', chess: '♞ Escolher adversário (Xadrez)', hangman: '🔤 Escolher com quem jogar (Forca)', connect4: '🔴 Escolher adversário (4 em Linha)', quiz: '🧠 Escolher adversário (Quiz)' };
         document.getElementById('opponentPickerTitle').textContent = pickerTitles[gameType] || 'Escolher adversário';
         const list = document.getElementById('opponentPickerList');
         list.innerHTML = contacts.length ? contacts.map(c => `
@@ -11457,6 +11457,8 @@
             startNewGameMessage({ type: 'chess', board: initChessBoard(), players: [APP.user.phone, opponentPhone], turn: 'X', winner: null });
         } else if (OPPONENT_PICKER.gameType === 'hangman') {
             socket.emit('start_hangman', { chatId: APP.currentChatId, players: [APP.user.phone, opponentPhone] });
+        } else if (OPPONENT_PICKER.gameType === 'connect4' || OPPONENT_PICKER.gameType === 'quiz') {
+            socket.emit('start_chat_game', { chatId: APP.currentChatId, type: OPPONENT_PICKER.gameType, players: [APP.user.phone, opponentPhone] });
         }
     }
     function startNewGameMessage(game) {

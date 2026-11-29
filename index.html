@@ -1072,6 +1072,8 @@
                     <button class="btn-small" onclick="startUno()" style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 4px;font-size:28px;">🃏<span style="font-size:12px;">UNO</span></button>
                     <button class="btn-small" id="gameChooserChessBtn" onclick="startChess()" style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 4px;font-size:28px;">♞<span style="font-size:12px;">Xadrez</span></button>
                     <button class="btn-small" onclick="startHangman()" style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 4px;font-size:28px;">🔤<span style="font-size:12px;">Forca</span></button>
+                    <button class="btn-small" id="gameChooserConnect4Btn" onclick="startConnect4()" style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 4px;font-size:28px;">🔴<span style="font-size:12px;">4 em Linha</span></button>
+                    <button class="btn-small" id="gameChooserQuizBtn" onclick="startQuiz()" style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 4px;font-size:28px;">🧠<span style="font-size:12px;">Quiz</span></button>
                 </div>
                 <div class="modal-actions">
                     <button class="btn-small" onclick="closeModal('modalGameChooser')">Cancelar</button>
@@ -1376,6 +1378,8 @@
                     <button class="btn-small" onclick="closeModal('modalContactsFeatures');openNewCallModal()" style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 4px;">📞<span style="font-size:11px;">Nova chamada</span></button>
                     <button class="btn-small" onclick="closeModal('modalContactsFeatures');openSearchUserModal()" style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 4px;">🔍<span style="font-size:11px;">Utilizadores cadastrados</span></button>
                     <button class="btn-small" onclick="closeModal('modalContactsFeatures');openFeedScreen()" style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 4px;">🖼️<span style="font-size:11px;">Feed</span></button>
+                    <button class="btn-small" onclick="closeModal('modalContactsFeatures');openChannelsScreen()" style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 4px;">📣<span style="font-size:11px;">Canais</span></button>
+                    <button class="btn-small" onclick="closeModal('modalContactsFeatures');openAudioRooms()" style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 4px;">🎙️<span style="font-size:11px;">Salas de áudio</span></button>
                     <button class="btn-small" onclick="closeModal('modalContactsFeatures');inviteFriends()" style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 4px;">📨<span style="font-size:11px;">Convidar amigos</span></button>
                     <button class="btn-small" onclick="closeModal('modalContactsFeatures');openCallLogScreen()" style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 4px;">📋<span style="font-size:11px;">Histórico de chamadas</span></button>
                     <button class="btn-small" onclick="closeModal('modalContactsFeatures');openArchivedScreen()" style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 4px;">🗄️<span style="font-size:11px;">Conversas arquivadas</span></button>
@@ -1873,7 +1877,7 @@
                 </div>
                 <div id="feedTags" class="feed-tags"></div>
                 <div id="feedModeBar" class="feed-mode-bar" style="display:none;"><span id="feedModeLabel"></span><button class="btn-small" onclick="clearFeedMode()">✕ Ver tudo</button></div>
-                <div class="live-row"><button class="btn-small live-start-btn" onclick="startLive()">🔴 Fazer um direto</button><div id="feedLives" class="feed-lives"></div></div>
+                <div class="live-row"><button class="btn-small live-start-btn" onclick="startLive()">🔴 Fazer um direto</button><button class="btn-small live-start-btn aroom-entry" onclick="openAudioRooms()">🎙️ Salas de áudio</button><button class="btn-small live-start-btn" onclick="openChannelsScreen()">📣 Canais</button><div id="feedLives" class="feed-lives"></div></div>
                 <div id="feedStories" class="feed-stories" aria-label="Histórias (24 horas)"></div>
                 <div class="feed-mode-row"><button class="btn-small feed-reels-btn" onclick="openReels()">▶ Reels — vídeos em ecrã inteiro</button></div>
                 <div class="feed-composer">
@@ -1909,6 +1913,63 @@
                 <div class="modal-actions"><button class="btn-small" onclick="closeModal('modalNotifications')">Fechar</button></div></div>
         </div>
         <!-- ============ DIRETOS — ver js/live.js ============ -->
+        <!-- Canais públicos (js/channels.js) -->
+        <div class="location-screen" id="channelsScreen">
+            <div class="location-header">
+                <button id="channelsBack" onclick="channelsBack()" aria-label="Voltar" style="display:none;">←</button>
+                <strong id="channelsTitle" class="ch-title">📣 Canais</strong>
+                <button onclick="closeChannelsScreen()" aria-label="Fechar">✖️</button>
+            </div>
+            <div id="channelsLobby" class="ch-scroll">
+                <div class="ch-toolbar">
+                    <input type="search" id="channelsSearch" placeholder="🔍 Procurar canais" onkeydown="if(event.key==='Enter')searchChannels()">
+                    <button class="btn-small" id="channelCreateBtn" onclick="createChannel()">➕ Criar canal</button>
+                </div>
+                <p class="ch-hint">Segue canais de pessoas, clubes e negócios para receberes as novidades. Só quem cria o canal publica; os seguidores não se veem uns aos outros.</p>
+                <div id="channelsLists"></div>
+            </div>
+            <div id="channelView" class="ch-scroll" style="display:none;">
+                <div id="chHead" class="ch-head"></div>
+                <div id="chComposer" class="ch-composer" style="display:none;">
+                    <textarea id="chText" rows="2" maxlength="2000" placeholder="Escreve uma mensagem para os teus seguidores…"></textarea>
+                    <div class="ch-composer-row">
+                        <label class="btn-small" style="cursor:pointer;">📷 Foto<input type="file" accept="image/*" style="display:none;" onchange="pickChannelPhoto(this)"></label>
+                        <span id="chStatus" class="ch-status"></span>
+                        <button class="btn-small" id="chSendBtn" onclick="sendChannelPost()">📣 Difundir</button>
+                    </div>
+                </div>
+                <div id="chPosts"></div>
+            </div>
+        </div>
+        <!-- Salas de áudio em direto (js/audio-rooms.js) -->
+        <div class="location-screen" id="aroomScreen">
+            <div class="location-header">
+                <strong>🎙️ Salas de áudio</strong>
+                <button onclick="closeAudioRooms()" aria-label="Fechar">✖️</button>
+            </div>
+            <div id="aroomStatus" class="aroom-status" style="display:none;"></div>
+            <div id="aroomLobby" class="ch-scroll">
+                <button class="btn-small aroom-create" id="aroomCreateBtn" onclick="createAudioRoom()">🎙️ Abrir uma sala</button>
+                <p class="ch-hint">Conversa só de voz com os teus contactos: quem abre a sala dá a palavra a quem levanta a mão ✋. Até 6 pessoas a falar e 30 na sala.</p>
+                <h4 class="ch-section">Salas abertas agora</h4>
+                <div id="aroomList"></div>
+            </div>
+            <div id="aroomRoom" class="aroom-room" style="display:none;">
+                <div class="aroom-top"><b id="aroomTitle"></b><small id="aroomHost"></small></div>
+                <p id="aroomHint" class="ch-hint">Toca numa pessoa para lhe dar ou tirar a palavra.</p>
+                <h4 class="ch-section">A falar</h4>
+                <div id="aroomSpeakers" class="aroom-grid"></div>
+                <h4 class="ch-section" id="aroomListenersTitle">A ouvir</h4>
+                <div id="aroomListeners" class="aroom-grid small"></div>
+                <div class="aroom-controls">
+                    <button class="btn-small" id="aroomMicBtn" onclick="aroomToggleMic()">🎙️ Microfone ligado</button>
+                    <button class="btn-small" id="aroomHandBtn" onclick="aroomToggleHand()">✋ Pedir para falar</button>
+                    <button class="btn-small" id="aroomStepDownBtn" onclick="aroomStepDown()">⬇️ Deixar de falar</button>
+                    <button class="btn-small aroom-leave" id="aroomLeaveBtn" onclick="aroomLeave()">🚪 Sair</button>
+                </div>
+                <div id="aroomAudios" style="display:none;"></div>
+            </div>
+        </div>
         <div id="liveScreen" class="live-screen" style="display:none;">
             <video id="liveVideo" playsinline autoplay></video>
             <div class="live-top">
@@ -2696,6 +2757,9 @@
 <script src="/js/app.js"></script>
 <script src="/js/feed.js"></script>
 <script src="/js/live.js"></script>
+<script src="/js/channels.js"></script>
+<script src="/js/audio-rooms.js"></script>
+<script src="/js/games-extra.js"></script>
 <script src="/js/rail-safety.js"></script>
 <script src="/js/updater.js"></script>
 <script src="/js/icons.js"></script>
