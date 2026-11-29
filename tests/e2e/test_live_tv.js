@@ -15,8 +15,9 @@ const B = `http://localhost:${PORT}`;
 (async () => {
   const yt = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html');
-    if (req.url.startsWith('/@SkyNews/live')) return res.end('<html><link rel="canonical" href="https://www.youtube.com/watch?v=abcdefghijk"><script>var x={"isLiveNow":true}</script></html>');
-    if (req.url.startsWith('/@NASA/live')) return res.end('<html><link rel="canonical" href="https://www.youtube.com/@NASA"></html>'); // não está em direto
+    if (req.url.startsWith('/@CanalTeste/live')) return res.end('<html><link rel="canonical" href="https://www.youtube.com/watch?v=abcdefghijk"><script>var x={"isLiveNow":true}</script></html>');
+    if (req.url.startsWith('/@Desligado/live')) return res.end('<html><link rel="canonical" href="https://www.youtube.com/@Desligado"></html>'); // não está em direto
+    if (req.url.startsWith('/@Bloqueado/live')) return res.end('<html>Sign in to confirm you are not a bot<script>{"externalId":"UCbbbbbbbbbbbbbbbbbbbbbb"}</script></html>'); // YouTube bloqueia o servidor
     res.statusCode = 404; res.end('not found');
   }).listen(YT);
   const root = path.join(__dirname, '..', '..');
@@ -56,15 +57,24 @@ const B = `http://localhost:${PORT}`;
     console.log('Canal com player oficial externo mostra "Abrir o direto" com o link oficial:', (await pa.getAttribute('#tvInfo a.tv-open', 'href')) === 'https://www.rtp.pt/play/direto/rtp1' && (await pa.getAttribute('#tvFrame', 'src')) === 'about:blank');
     await pa.click('#tvCats .tv-cat:has-text("Notícias")');
     await pa.click('#tvTabs button:has-text("Sky News")');
-    await pa.waitForFunction(() => document.getElementById('tvFrame').src.includes('/embed/abcdefghijk'), { timeout: 5000 }).catch(() => {});
-    console.log('Canal por @nome: o servidor encontra o direto atual e a app mostra-o:', (await pa.getAttribute('#tvFrame', 'src')).includes('youtube.com/embed/abcdefghijk'));
+    console.log('Canal do YouTube abre o leitor de diretos do próprio YouTube (sem depender do servidor):', (await pa.getAttribute('#tvFrame', 'src')).includes('youtube.com/embed/live_stream?channel=UCoMdktPbSTixAyNGwb-UYkQ') && !(await pa.isVisible('#tvInfo a.tv-open')));
+    console.log('Fica um link "Ver no YouTube" para canais que não abrem dentro da app:', await pa.isVisible('#tvYtLink') && (await pa.getAttribute('#tvYtLink', 'href')).includes('/channel/UCoMdktPbSTixAyNGwb-UYkQ/live'));
     await pa.click('#tvFavBtn');
     await pa.click('#tvCats .tv-cat:has-text("Favoritos")');
     console.log('⭐ Favoritos guarda o canal:', (await pa.textContent('#tvTabs')).includes('Sky News') && (await pa.$$('#tvTabs button')).length === 1);
-    await pa.click('#tvCats .tv-cat:has-text("Ciência")');
-    await pa.click('#tvTabs button:has-text("NASA")');
+    // Canais acrescentados só com @nome: o servidor procura o direto.
+    const addCh = (name, link) => fetch(B + '/api/admin/tv/channels', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-auth-token': ana.token }, body: JSON.stringify({ name, link, cat: 'other', flag: '📺' }) }).then(r => r.json());
+    await addCh('Canal Desligado', 'https://www.youtube.com/@Desligado');
+    await addCh('Canal Bloqueado', 'https://www.youtube.com/@Bloqueado');
+    await pa.evaluate(() => { closeTvScreen(); openTvScreen(); });
+    await pa.waitForTimeout(500);
+    await pa.click('#tvCats .tv-cat:has-text("Todos")');
+    await pa.click('#tvTabs button:has-text("Canal Desligado")');
     await pa.waitForFunction(() => document.getElementById('tvInfo').textContent.includes('não está em direto'), { timeout: 5000 }).catch(() => {});
     console.log('Canal que não está em direto mostra aviso (sem erro):', (await pa.textContent('#tvInfo')).includes('não está em direto agora'));
+    await pa.click('#tvTabs button:has-text("Canal Bloqueado")');
+    await pa.waitForFunction(() => document.getElementById('tvFrame').src.includes('live_stream'), { timeout: 5000 }).catch(() => {});
+    console.log('Se o YouTube bloquear o servidor, usa o leitor de diretos do YouTube com o ID do canal:', (await pa.getAttribute('#tvFrame', 'src')).includes('live_stream?channel=UCbbbbbbbbbbbbbbbbbbbbbb'));
     await pa.fill('#tvSearch', 'lofi'); await pa.click('#tvCats .tv-cat:has-text("Todos")');
     console.log('Pesquisa de canais:', (await pa.$$('#tvTabs button')).length === 1 && (await pa.textContent('#tvTabs')).includes('Lofi Girl'));
     await pa.fill('#tvSearch', '');
@@ -81,8 +91,11 @@ const B = `http://localhost:${PORT}`;
     console.log('O botão "➕ Canal" aparece ao administrador:', await pa.isVisible('#tvAdminAdd'));
     await pa.click('#tvAdminAdd');
     await pa.waitForFunction(() => document.getElementById('tvTabs').textContent.includes('Canal Teste'), { timeout: 5000 }).catch(() => {});
+    await pa.click('#tvTabs button:has-text("Canal Teste")');
+    await pa.waitForFunction(() => document.getElementById('tvFrame').src.includes('/embed/abcdefghijk'), { timeout: 5000 }).catch(() => {});
+    console.log('Canal por @nome: o servidor encontra o direto atual e a app mostra-o:', (await pa.getAttribute('#tvFrame', 'src')).includes('youtube.com/embed/abcdefghijk'));
     const list = await fetch(B + '/api/tv/channels').then(r => r.json());
-    console.log('O canal acrescentado fica guardado (com o @nome do YouTube):', list.channels?.[0]?.handle === '@CanalTeste' && list.channels[0].cat === 'news');
+    console.log('O canal acrescentado fica guardado (com o @nome do YouTube):', list.channels.some(c => c.handle === '@CanalTeste' && c.cat === 'news'));
     const notAdmin = await fetch(B + '/api/admin/tv/channels', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-auth-token': rui.token }, body: JSON.stringify({ name: 'x', link: 'https://www.youtube.com/@x' }) });
     console.log('Quem não é administrador não pode acrescentar canais (403):', notAdmin.status === 403);
     await pa.evaluate(() => closeTvScreen());

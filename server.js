@@ -1675,14 +1675,21 @@ app.get('/api/tv/resolve', rateLimit({ name: 'tv-resolve', windowMs: 60 * 1000, 
     const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36', 'Accept-Language': 'pt-PT,pt;q=0.9,en;q=0.8', Cookie: 'CONSENT=YES+cb; SOCS=CAI' }, signal: AbortSignal.timeout(12000) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const html = await r.text();
-    const canonical = html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})"/);
+    const canonical = html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})"/)
+      || html.match(/"videoDetails":\{"videoId":"([\w-]{11})"/);
     const videoId = canonical ? canonical[1] : null;
     const live = !!videoId && /"isLiveNow":true|"isLive":true|\\"isLive\\":true/.test(html);
-    const data = { videoId, live };
-    tvResolveCache.set(key, { t: Date.now(), data });
+    // O ID do canal permite à app usar o leitor de diretos do próprio YouTube se
+    // aqui não se conseguir ver o vídeo (o YouTube às vezes bloqueia servidores).
+    const cid = html.match(/<meta itemprop="identifier" content="(UC[\w-]{22})"/) || html.match(/"externalId":"(UC[\w-]{22})"/)
+      || html.match(/"channelId":"(UC[\w-]{22})"/);
+    const data = { videoId, live, channelId: channelId || (cid ? cid[1] : null) };
+    // Sem direto encontrado guarda só 1 minuto, para voltar a tentar depressa.
+    tvResolveCache.set(key, { t: live ? Date.now() : Date.now() - 9 * 60 * 1000, data });
     res.json(data);
   } catch (err) {
     console.error(`Erro ao procurar o direto de ${key}:`, err.message);
+    if (channelId) return res.json({ videoId: null, live: false, channelId });
     res.status(502).json({ error: 'Não foi possível encontrar o direto deste canal agora.' });
   }
 });

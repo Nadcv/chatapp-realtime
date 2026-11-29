@@ -4263,14 +4263,14 @@
         { id: 'dw', name: 'DW Español', flag: '🇩🇪', cat: 'news', channelId: 'UCT4Jg8h03dD0iN3Pb5L0PMA' },
         { id: 'doce', name: 'El Doce', flag: '🇦🇷', cat: 'other', channelId: 'UCiaePeoCqpU8hBHiNrgkzrA' },
         // Notícias internacionais (YouTube oficial).
-        { id: 'skynews', name: 'Sky News', flag: '🇬🇧', cat: 'news', handle: '@SkyNews' },
-        { id: 'aje', name: 'Al Jazeera English', flag: '🌍', cat: 'news', handle: '@aljazeeraenglish' },
-        { id: 'dwnews', name: 'DW News (English)', flag: '🇩🇪', cat: 'news', handle: '@dwnews' },
-        { id: 'f24en', name: 'France 24 English', flag: '🇫🇷', cat: 'news', handle: '@FRANCE24English' },
-        { id: 'euronewsen', name: 'Euronews (English)', flag: '🇪🇺', cat: 'news', handle: '@euronews' },
-        { id: 'nhk', name: 'NHK World Japan', flag: '🇯🇵', cat: 'news', handle: '@NHKWORLDJAPAN' },
-        { id: 'trt', name: 'TRT World', flag: '🇹🇷', cat: 'news', handle: '@trtworld' },
-        { id: 'abcnews', name: 'ABC News (EUA)', flag: '🇺🇸', cat: 'news', handle: '@ABCNews' },
+        { id: 'skynews', name: 'Sky News', flag: '🇬🇧', cat: 'news', handle: '@SkyNews', channelId: 'UCoMdktPbSTixAyNGwb-UYkQ' },
+        { id: 'aje', name: 'Al Jazeera English', flag: '🌍', cat: 'news', handle: '@aljazeeraenglish', channelId: 'UCNye-wNBqNL5ZzHSJj3l8Bg' },
+        { id: 'dwnews', name: 'DW News (English)', flag: '🇩🇪', cat: 'news', handle: '@dwnews', channelId: 'UCknLrEdhRCp1aegoMqRaCZg' },
+        { id: 'f24en', name: 'France 24 English', flag: '🇫🇷', cat: 'news', handle: '@FRANCE24English', channelId: 'UCQfwfsi5VrQ8yKZ-UWmAEFg' },
+        { id: 'euronewsen', name: 'Euronews (English)', flag: '🇪🇺', cat: 'news', handle: '@euronews', channelId: 'UCSrZ3UV4jOidv8ppoVuvW9Q' },
+        { id: 'nhk', name: 'NHK World Japan', flag: '🇯🇵', cat: 'news', handle: '@NHKWORLDJAPAN', channelId: 'UCSPEjw8F2nQDtmUKPFNF7_A' },
+        { id: 'trt', name: 'TRT World', flag: '🇹🇷', cat: 'news', handle: '@trtworld', channelId: 'UC7fWeaHhqgM4Ry-RMpM2YYw' },
+        { id: 'abcnews', name: 'ABC News (EUA)', flag: '🇺🇸', cat: 'news', handle: '@ABCNews', channelId: 'UCBi2mrWuNuyYy4gbM6fU18Q' },
         // Portugal: canais públicos da RTP, em direto e grátis no RTP Play (abrem no site oficial).
         { id: 'rtp1', name: 'RTP1', flag: '🇵🇹', cat: 'pt', externalUrl: 'https://www.rtp.pt/play/direto/rtp1' },
         { id: 'rtp2', name: 'RTP2', flag: '🇵🇹', cat: 'pt', externalUrl: 'https://www.rtp.pt/play/direto/rtp2' },
@@ -4282,13 +4282,13 @@
         // Espanha: canais públicos da RTVE (abrem no RTVE Play).
         { id: 'rtveplay', name: 'RTVE Play — La 1, La 2, 24h…', flag: '🇪🇸', cat: 'es', externalUrl: 'https://www.rtve.es/play/' },
         // Brasil.
-        { id: 'cnnbr', name: 'CNN Brasil', flag: '🇧🇷', cat: 'br', handle: '@CNNbrasil' },
+        { id: 'cnnbr', name: 'CNN Brasil', flag: '🇧🇷', cat: 'br', handle: '@CNNbrasil', channelId: 'UCvdwhh_fDyWccR42-rReZLw' },
         { id: 'tvbrasil', name: 'TV Brasil (EBC)', flag: '🇧🇷', cat: 'br', externalUrl: 'https://tvbrasil.ebc.com.br/' },
         // Desporto (grátis e oficial).
         { id: 'redbulltv', name: 'Red Bull TV', flag: '🏁', cat: 'sport', externalUrl: 'https://www.redbull.com/int-en/tv' },
         // Música e ciência (diretos 24h oficiais).
-        { id: 'lofi', name: 'Lofi Girl (música 24h)', flag: '🎧', cat: 'music', handle: '@LofiGirl' },
-        { id: 'nasa', name: 'NASA', flag: '🚀', cat: 'science', handle: '@NASA' }
+        { id: 'lofi', name: 'Lofi Girl (música 24h)', flag: '🎧', cat: 'music', handle: '@LofiGirl', channelId: 'UCSJ4gkVC6NrvII8umztf0Ow' },
+        { id: 'nasa', name: 'NASA', flag: '🚀', cat: 'science', handle: '@NASA', channelId: 'UCLA_DiR1FfKNvjuUpBHmylQ' }
     ];
     const TV = { current: null, cat: 'all', custom: [] };
     // DOM guardado uma única vez (evita repetir getElementById em cada função).
@@ -4332,11 +4332,14 @@
         const favBtn = document.getElementById('tvFavBtn'); if (favBtn) favBtn.textContent = favs.includes(TV.current) ? '⭐' : '☆';
     }
     function showTvInfo(html) { tvEl.info.innerHTML = html; tvEl.info.style.display = html ? 'flex' : 'none'; }
+    // Alguns canais não deixam ver o direto dentro de outras apps: fica sempre um link para o YouTube.
+    function tvYtLink(url) { const a = document.getElementById('tvYtLink'); if (!a) return; a.style.display = url ? '' : 'none'; if (url) a.href = url; }
     async function selectTvChannel(id) {
         const ch = tvAllChannels().find(c => c.id === id);
         if (!ch) return;
         TV.current = id;
         localStorage.setItem('tvLast', id);
+        tvYtLink(null);
         renderTvChannelTabs();
         showTvInfo('');
         if (ch.externalUrl) {
@@ -4347,20 +4350,20 @@
         }
         if (ch.directUrl) { tvEl.frame.src = ch.directUrl; return; }
         if (ch.videoId) { tvEl.frame.src = `https://www.youtube.com/embed/${encodeURIComponent(ch.videoId)}?autoplay=1`; return; }
-        if (ch.channelId && !ch.handle) { tvEl.frame.src = `https://www.youtube.com/embed/live_stream?channel=${ch.channelId}&autoplay=1`; return; }
-        // @nome: pergunta ao servidor qual é o direto atual.
+        // Com o ID do canal, o próprio YouTube (no telemóvel de quem vê) escolhe o
+        // direto atual — não depende do servidor, que o YouTube às vezes bloqueia.
+        const liveEmbed = (cid) => { showTvInfo(''); tvYtLink(`https://www.youtube.com/channel/${encodeURIComponent(cid)}/live`); tvEl.frame.src = `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(cid)}&autoplay=1`; };
+        if (ch.channelId) return liveEmbed(ch.channelId);
+        // Só @nome (canais acrescentados pelo administrador): pergunta ao servidor qual é o direto atual.
         tvEl.frame.src = 'about:blank';
         showTvInfo('<div><p>A procurar o direto…</p></div>');
         try {
             const r = await fetch('/api/tv/resolve?handle=' + encodeURIComponent(ch.handle));
             const d = await r.json();
             if (TV.current !== id) return; // entretanto escolheu outro canal
-            if (!r.ok || !d.videoId || !d.live) {
-                showTvInfo(`<div><div style="font-size:40px;">${ch.flag}</div><b>${escapeHtml(ch.name)}</b><p>Este canal não está em direto agora. Tenta mais tarde, ou vê no YouTube.</p><a class="btn-small tv-open" href="https://www.youtube.com/${escapeHtml(ch.handle)}" target="_blank" rel="noopener">Abrir no YouTube ↗</a></div>`);
-                return;
-            }
-            showTvInfo('');
-            tvEl.frame.src = `https://www.youtube.com/embed/${encodeURIComponent(d.videoId)}?autoplay=1`;
+            if (r.ok && d.videoId && d.live) { showTvInfo(''); tvYtLink(`https://www.youtube.com/watch?v=${encodeURIComponent(d.videoId)}`); tvEl.frame.src = `https://www.youtube.com/embed/${encodeURIComponent(d.videoId)}?autoplay=1`; return; }
+            if (d.channelId) return liveEmbed(d.channelId);
+            showTvInfo(`<div><div style="font-size:40px;">${ch.flag}</div><b>${escapeHtml(ch.name)}</b><p>Este canal não está em direto agora. Tenta mais tarde, ou vê no YouTube.</p><a class="btn-small tv-open" href="https://www.youtube.com/${escapeHtml(ch.handle)}" target="_blank" rel="noopener">Abrir no YouTube ↗</a></div>`);
         } catch (e) {
             if (TV.current === id) showTvInfo('<div><p>⚠️ Não foi possível carregar este canal agora.</p></div>');
         }
