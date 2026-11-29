@@ -197,6 +197,24 @@ Uma fonte de notícias em baixo passa a ser tentada cada vez menos vezes (10 min
 erros quando começa a falhar e depois uma vez por dia. A RTP África usa os
 endereços novos (rtpafrica.rtp.pt) e, em último caso, o RSS do Google Notícias.
 
+### Histórias, Reels, áudios traduzidos e legendas nas chamadas
+- **Histórias (24 h)** no topo do feed: círculos com anel colorido para quem tem
+  histórias ativas; são os Estados da app (o "+" cria uma nova).
+- **▶ Reels**: os vídeos do feed em ecrã inteiro, na vertical, a deslizar de um
+  para o outro; tocam sozinhos (com som se o telemóvel deixar; botão 🔊/🔇),
+  com gosto e comentários. `GET /api/feed?type=video`.
+- **🌐 Traduzir áudio** em cada mensagem de voz: o Gemini transcreve e traduz
+  para a língua de quem ouve (se o áudio já estiver nessa língua, traduz PT⇄ES);
+  mostra o original e a tradução e **🔊 Ouvir** lê a tradução com a voz do
+  telemóvel. `POST /api/translate-audio` (com sessão, a pedido).
+- **Legendas nas chamadas** (botão 💬🌐): cada pessoa escolhe a língua em que fala
+  (português, español…) e o telemóvel dela reconhece a fala nessa língua; quem
+  liga as legendas pede as da outra pessoa, que vê o pedido e decide; o texto
+  aparece enquanto se fala e a frase final chega traduzida para a língua de quem
+  lê. As legendas vão diretamente para o telefone da outra pessoa (nunca para
+  quem bloqueou). Usa o reconhecimento de fala do browser (Chrome/Android e
+  Safari recente no iPhone); onde não existir, ainda se veem as da outra pessoa.
+
 ## Roadmap (próximos passos)
 - [ ] **Domínio próprio** (ex.: `nadio.pt`/`nadio.app`, ~1–10 €/ano) — pago,
   fica para mais tarde. Com ele: endereço sem "onrender.com" e o Resend passa a

@@ -19,8 +19,26 @@
     }
 
     // ---------- abrir / fechar ----------
+    // ---------- histórias (24 h) — são os Estados da app, mostrados em círculos ----------
+    function renderStories() {
+        const box = document.getElementById('feedStories');
+        if (!box) return;
+        const feed = (APP.statusFeed || []);
+        const me = APP.user?.phone;
+        const mine = feed.find(s => s.phone === me);
+        const others = feed.filter(s => s.phone !== me && s.items && s.items.length);
+        const circle = (inner, label, onclick, ring, extra = '') => `<button class="story" onclick="${onclick}"><span class="story-ring${ring ? ' active' : ''}">${inner}${extra}</span><span class="story-name">${escapeHtml(label)}</span></button>`;
+        const av = (name, url) => `<span class="story-avatar">${url ? `<img src="${escapeHtml(url)}" alt="">` : escapeHtml((name || '?').charAt(0).toUpperCase())}</span>`;
+        box.innerHTML = circle(av(APP.user?.name, APP.user?.avatarUrl), 'A minha história', mine ? `viewStatusFeed('${me}')` : 'openNewStatusModal()', !!mine, '<span class="story-plus" onclick="event.stopPropagation();openNewStatusModal()">+</span>')
+            + others.map(s => circle(av(s.name, s.avatarUrl), s.name.split(' ')[0], `viewStatusFeed(${JSON.stringify(s.phone).replace(/"/g, '&quot;')})`, true)).join('');
+    }
+    window.renderFeedStories = renderStories;
+    socket.on('statuses_update', () => setTimeout(renderStories, 0));
+
     window.openFeedScreen = function () {
         document.getElementById('feedScreen').classList.add('active');
+        socket.emit('get_statuses');
+        renderStories();
         const badge = document.getElementById('feedBadge'); if (badge) badge.style.display = 'none';
         const attachIcon = document.querySelector('#feedAttachLabel .feed-attach-icon');
         if (attachIcon && window.uiIcon && !attachIcon.dataset.done) { attachIcon.innerHTML = icon('image', 18); attachIcon.dataset.done = '1'; }
@@ -311,4 +329,98 @@
         const b = document.getElementById('feedBadge');
         if (b && !document.getElementById('feedScreen').classList.contains('active')) b.style.display = 'block';
     });
+})();
+
+// ==================== REELS (vídeos do feed em ecrã inteiro) ====================
+// Desliza para cima/baixo para passar de vídeo (scroll-snap). Cada vídeo toca
+// quando está no ecrã e pára quando sai. O som começa ligado (abriste com um
+// toque); se o telemóvel não deixar, começa sem som e o botão 🔊 liga-o.
+(function () {
+    const R = { posts: [], loading: false, hasMore: true, muted: false, observer: null, scrollObserver: null };
+    const icon = (n, s) => (window.uiIcon ? window.uiIcon(n, s) : '');
+    const auth = (json) => Object.assign({ 'x-auth-token': APP.token || '' }, json ? { 'Content-Type': 'application/json' } : {});
+    function reelHtml(p) {
+        const total = Object.values(p.reactions || {}).reduce((a, b) => a + b, 0);
+        return `<div class="reel" data-post-id="${p.id}">
+            <video src="${escapeHtml(p.media.url)}" playsinline loop preload="metadata"></video>
+            <div class="reel-info"><b>${escapeHtml(p.author.name)}</b>${p.text ? `<p>${escapeHtml(p.text)}</p>` : ''}</div>
+            <div class="reel-actions">
+                <button class="reel-like${p.myReaction ? ' reacted' : ''}" onclick="reelLike('${p.id}')">${icon('heart', 28) || '❤️'}<span>${total || ''}</span></button>
+                <button class="reel-comment" onclick="openFeedComments('${p.id}')">${icon('comment', 28) || '💬'}<span>${p.commentCount || ''}</span></button>
+            </div>
+        </div>`;
+    }
+    function playVisible(video) {
+        video.muted = R.muted;
+        video.play().catch(() => { if (!video.muted) { R.muted = true; video.muted = true; updateSoundBtn(); video.play().catch(() => {}); } });
+    }
+    function updateSoundBtn() { const b = document.getElementById('reelsSoundBtn'); if (b) b.textContent = R.muted ? '🔇' : '🔊'; }
+    function observe() {
+        const root = document.getElementById('reelsList');
+        if (!R.observer) {
+            R.observer = new IntersectionObserver((entries) => entries.forEach(e => {
+                const v = e.target;
+                if (e.isIntersecting && e.intersectionRatio >= 0.7) playVisible(v); else { v.pause(); }
+            }), { root, threshold: [0, 0.7] });
+        }
+        root.querySelectorAll('video:not([data-observed])').forEach(v => { v.dataset.observed = '1'; R.observer.observe(v); });
+        // Carrega mais quando chega ao penúltimo vídeo.
+        const reels = root.querySelectorAll('.reel');
+        const target = reels[Math.max(0, reels.length - 2)];
+        if (target && !target.dataset.loadTrigger) {
+            target.dataset.loadTrigger = '1';
+            if (!R.scrollObserver) R.scrollObserver = new IntersectionObserver((es) => { if (es.some(e => e.isIntersecting)) loadMore(); }, { root });
+            R.scrollObserver.observe(target);
+        }
+    }
+    async function loadMore() {
+        if (R.loading || !R.hasMore) return;
+        R.loading = true;
+        try {
+            const last = R.posts[R.posts.length - 1];
+            const res = await fetch('/api/feed?type=video&limit=6' + (last ? '&before=' + encodeURIComponent(last.createdAt) : ''), { headers: auth() });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Erro');
+            R.hasMore = !!data.hasMore;
+            const list = document.getElementById('reelsList');
+            data.posts.forEach(p => { R.posts.push(p); list.insertAdjacentHTML('beforeend', reelHtml(p)); });
+            if (!R.posts.length) list.innerHTML = '<div class="reels-empty">Ainda não há vídeos.<br>Publica um vídeo no feed e ele aparece aqui. 🎬</div>';
+            observe();
+        } catch (e) {
+            document.getElementById('reelsList').insertAdjacentHTML('beforeend', `<div class="reels-empty">⚠️ ${escapeHtml(e.message)}</div>`);
+        }
+        R.loading = false;
+    }
+    window.openReels = function () {
+        R.posts = []; R.hasMore = true; R.muted = false;
+        updateSoundBtn();
+        document.getElementById('reelsList').innerHTML = '';
+        document.getElementById('reelsScreen').style.display = 'block';
+        document.querySelectorAll('#feedList video').forEach(v => v.pause());
+        loadMore();
+    };
+    window.closeReels = function () {
+        document.querySelectorAll('#reelsList video').forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
+        document.getElementById('reelsScreen').style.display = 'none';
+    };
+    window.toggleReelsSound = function () {
+        R.muted = !R.muted;
+        updateSoundBtn();
+        document.querySelectorAll('#reelsList video').forEach(v => { v.muted = R.muted; });
+    };
+    window.reelLike = async function (postId) {
+        const p = R.posts.find(x => x.id === postId);
+        if (!p) return;
+        try {
+            const res = await fetch(`/api/feed/${postId}/react`, { method: 'POST', headers: auth(true), body: JSON.stringify({ emoji: p.myReaction ? null : '❤️' }) });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error);
+            Object.assign(p, data.post);
+            const btn = document.querySelector(`.reel[data-post-id="${postId}"] .reel-like`);
+            const total = Object.values(p.reactions || {}).reduce((a, b) => a + b, 0);
+            btn.classList.toggle('reacted', !!p.myReaction);
+            btn.querySelector('span').textContent = total || '';
+        } catch (e) { alert('⚠️ ' + (e.message || 'Erro')); }
+    };
+    window.__reelsState = R; // para os testes
 })();

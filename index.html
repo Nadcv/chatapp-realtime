@@ -1866,6 +1866,8 @@
                 <button onclick="closeFeedScreen()" aria-label="Fechar">✖️</button>
             </div>
             <div id="feedScroll" class="feed-scroll">
+                <div id="feedStories" class="feed-stories" aria-label="Histórias (24 horas)"></div>
+                <div class="feed-mode-row"><button class="btn-small feed-reels-btn" onclick="openReels()">▶ Reels — vídeos em ecrã inteiro</button></div>
                 <div class="feed-composer">
                     <textarea id="feedText" rows="2" maxlength="2000" placeholder="Em que estás a pensar?"></textarea>
                     <div id="feedMediaPreview" class="feed-media-preview" style="display:none;"></div>
@@ -1883,7 +1885,12 @@
                 <div id="feedSentinel" class="feed-sentinel"></div>
             </div>
         </div>
-        <div class="modal-overlay" id="modalFeedComments" style="z-index:210;">
+        <div id="reelsScreen" class="reels-screen" style="display:none;">
+            <div id="reelsList" class="reels-list"></div>
+            <button class="reels-close" onclick="closeReels()" aria-label="Fechar">✕</button>
+            <button class="reels-sound" id="reelsSoundBtn" onclick="toggleReelsSound()" aria-label="Som">🔊</button>
+        </div>
+        <div class="modal-overlay" id="modalFeedComments" style="z-index:420;">
             <div class="modal feed-comments-modal">
                 <h3>💬 Comentários</h3>
                 <div id="feedCommentsList" class="feed-comments-list"></div>

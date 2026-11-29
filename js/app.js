@@ -7678,55 +7678,100 @@
     // avisamos em vez de falhar silenciosamente. O texto reconhecido é enviado ao
     // outro lado da chamada, e CADA lado traduz para o SEU próprio idioma escolhido
     // no tradutor (🌐 no cabeçalho) — não é preciso combinar o idioma com ninguém.
-    const CAPTIONS = { active: false, recognition: null };
-
-    function toggleLiveCaptions() {
-        if (CAPTIONS.active) { stopLiveCaptions(); return; }
+    // Melhorias: cada pessoa fala na SUA língua (português, espanhol…) e o
+    // reconhecimento usa essa língua; quem quer ler as legendas pode PEDIR à outra
+    // pessoa que as ligue (ela vê o pedido e decide); as legendas vão diretamente
+    // para o telefone da outra pessoa (não dependem de salas); o texto aparece
+    // enquanto se fala e a frase final chega já traduzida.
+    const CAPTIONS = { active: false, recognition: null, lastInterimAt: 0, incoming: { final: '', interim: '' } };
+    const CAPTION_SPEECH_LANG = { pt: 'pt-PT', es: 'es-ES', en: 'en-GB', fr: 'fr-FR' };
+    function myCaptionLang() {
+        const l = (localStorage.getItem('captionSpeakLang') || APP.uiLang || 'pt').slice(0, 2);
+        return CAPTION_SPEECH_LANG[l] ? l : 'pt';
+    }
+    function captionReadLang() { return (APP.translatorLang || APP.uiLang || 'pt').slice(0, 2); }
+    function sendCaption(payload) {
+        if (callPeerPhone) socket.emit('call_caption', { toPhone: callPeerPhone, ...payload });
+        else socket.emit('call_caption', { roomId: APP.currentChatId, ...payload }); // chamadas de grupo
+    }
+    function startCaptionRecognition() {
         const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SpeechRecognitionAPI) {
-            return alert('Legendas ao vivo não são suportadas neste navegador. Funcionam bem no Chrome (Android/computador); no iPhone o Safari ainda não suporta isto.');
-        }
-        if (!document.getElementById('callScreen').classList.contains('active')) return alert('Isto só funciona durante uma chamada.');
+        if (!SpeechRecognitionAPI) return false;
+        const lang = myCaptionLang();
         CAPTIONS.recognition = new SpeechRecognitionAPI();
         CAPTIONS.recognition.continuous = true;
-        CAPTIONS.recognition.interimResults = false;
-        CAPTIONS.recognition.lang = 'pt-PT';
+        CAPTIONS.recognition.interimResults = true;
+        CAPTIONS.recognition.lang = CAPTION_SPEECH_LANG[lang];
         CAPTIONS.recognition.onresult = (e) => {
-            const text = e.results[e.results.length - 1][0].transcript;
-            if (text?.trim()) {
-                socket.emit('call_caption', { roomId: APP.currentChatId, text });
-                showCaption('Você: ' + text);
-            }
+            const r = e.results[e.results.length - 1];
+            const text = (r[0].transcript || '').trim();
+            if (!text) return;
+            if (r.isFinal) { sendCaption({ text, lang, final: true }); showCaption('Você: ' + text); }
+            else if (Date.now() - CAPTIONS.lastInterimAt > 600) { CAPTIONS.lastInterimAt = Date.now(); sendCaption({ text, lang, final: false }); }
         };
         CAPTIONS.recognition.onerror = (e) => { if (e.error !== 'no-speech') console.warn('Erro no reconhecimento de fala:', e.error); };
-        CAPTIONS.recognition.onend = () => { if (CAPTIONS.active) CAPTIONS.recognition.start(); }; // reinicia sozinho (a API para automaticamente de vez em quando)
+        CAPTIONS.recognition.onend = () => { if (CAPTIONS.active) { try { CAPTIONS.recognition.start(); } catch (e) {} } }; // a API pára sozinha de vez em quando
         CAPTIONS.recognition.start();
         CAPTIONS.active = true;
-        document.getElementById('captionBtn').style.background = 'var(--green)';
+        const btn = document.getElementById('captionBtn'); if (btn) btn.style.background = 'var(--green)';
         document.getElementById('captionOverlay').style.display = 'block';
+        return true;
     }
-
+    function toggleLiveCaptions() {
+        if (CAPTIONS.active) { stopLiveCaptions(); return; }
+        if (!document.getElementById('callScreen').classList.contains('active')) return alert('Isto só funciona durante uma chamada.');
+        // Escolhe a língua em que vais falar (fica guardada neste aparelho).
+        const current = myCaptionLang();
+        const answer = prompt('Em que língua vais falar? Escreve: pt (português), es (español), en (english) ou fr (français)', current);
+        if (answer === null) return;
+        const lang = (answer || current).trim().toLowerCase().slice(0, 2);
+        localStorage.setItem('captionSpeakLang', CAPTION_SPEECH_LANG[lang] ? lang : current);
+        // Pede à outra pessoa que ligue as legendas dela (para leres o que ela diz, traduzido).
+        if (callPeerPhone) socket.emit('call_captions_request', { toPhone: callPeerPhone });
+        document.getElementById('captionOverlay').style.display = 'block';
+        if (!startCaptionRecognition()) {
+            showCaption('As tuas legendas não funcionam neste navegador, mas vais ver as da outra pessoa se ela as ligar.');
+        }
+    }
     function stopLiveCaptions() {
         CAPTIONS.active = false;
-        if (CAPTIONS.recognition) { CAPTIONS.recognition.onend = null; CAPTIONS.recognition.stop(); CAPTIONS.recognition = null; }
-        document.getElementById('captionBtn').style.background = '';
+        if (CAPTIONS.recognition) { CAPTIONS.recognition.onend = null; try { CAPTIONS.recognition.stop(); } catch (e) {} CAPTIONS.recognition = null; }
+        const btn = document.getElementById('captionBtn'); if (btn) btn.style.background = '';
         document.getElementById('captionOverlay').style.display = 'none';
+        document.getElementById('captionRequestBar')?.remove();
     }
-
-    function showCaption(text) {
+    function showCaption(text, interim) {
         const overlay = document.getElementById('captionOverlay');
         overlay.style.display = 'block';
+        overlay.style.fontStyle = interim ? 'italic' : 'normal';
+        overlay.style.opacity = interim ? '0.8' : '1';
         overlay.textContent = text;
     }
-
-    // Legenda recebida do outro lado da chamada — traduz para o MEU idioma escolhido
+    // A outra pessoa pediu legendas: mostra o pedido (não liga o microfone sem a pessoa aceitar).
+    socket.on('call_captions_request', (data) => {
+        if (CAPTIONS.active || document.getElementById('captionRequestBar')) return;
+        if (!document.getElementById('callScreen').classList.contains('active')) return;
+        const bar = document.createElement('div');
+        bar.id = 'captionRequestBar';
+        bar.className = 'caption-request-bar';
+        bar.innerHTML = `<span>💬 ${escapeHtml(data.name || 'A outra pessoa')} ligou as legendas e pede as tuas (o teu telemóvel transcreve o que dizes).</span>
+            <button type="button" class="caption-accept">Ligar</button><button type="button" class="caption-decline">Agora não</button>`;
+        bar.querySelector('.caption-accept').onclick = () => { bar.remove(); if (!startCaptionRecognition()) alert('As legendas não funcionam neste navegador.'); };
+        bar.querySelector('.caption-decline').onclick = () => bar.remove();
+        document.getElementById('callVideoContainer').appendChild(bar);
+    });
+    // Legenda recebida: as frases finais são traduzidas para a MINHA língua; o texto
+    // a meio da fala aparece logo, como chega.
     socket.on('call_caption_received', (data) => {
-        const targetLang = APP.translatorLang || 'pt';
-        fetch(`/api/translate?text=${encodeURIComponent(data.text)}&target=${encodeURIComponent(targetLang)}`)
+        const myLang = captionReadLang();
+        if (!data.final && data.final !== undefined) { showCaption(`${data.name}: ${data.text}…`, true); return; }
+        if (data.lang && data.lang.slice(0, 2) === myLang) { showCaption(`${data.name}: ${data.text}`); return; }
+        fetch(`/api/translate?text=${encodeURIComponent(data.text)}&target=${encodeURIComponent(myLang)}`)
             .then(r => r.json())
             .then(res => showCaption(`${data.name}: ${res.translated || data.text}`))
             .catch(() => showCaption(`${data.name}: ${data.text}`));
     });
+    window.__captionsState = CAPTIONS; // para os testes
 
     // ==================== RESUMO DE CONVERSA POR IA ====================
     function summarizeChat() {
@@ -8791,6 +8836,49 @@
             alert('⚠️ ' + err.message);
         }
     }
+    // 🌐 Traduzir áudio: para a língua de quem ouve (por omissão a língua da
+    // interface; se a interface estiver em português e o áudio também, traduz
+    // para espanhol — o caso português ⇄ espanhol).
+    function audioTranslateTarget() {
+        const lang = (APP.uiLang || 'pt').slice(0, 2);
+        return ['pt', 'es', 'en', 'fr'].includes(lang) ? lang : 'pt';
+    }
+    async function translateAudioMessage(msgId, btn) {
+        const msg = findMessageById(msgId);
+        if (!msg || !msg.fileData) return;
+        if (btn) { btn.disabled = true; btn.textContent = '⏳ A traduzir…'; }
+        try {
+            let target = audioTranslateTarget();
+            const call = async (t) => {
+                const res = await fetch('/api/translate-audio', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-auth-token': APP.token || '' }, body: JSON.stringify({ fileData: msg.fileData, fileType: msg.fileType, target: t }) });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.error || 'Não foi possível traduzir o áudio.');
+                return data;
+            };
+            let data = await call(target);
+            // Falado já na minha língua? Então traduz para a outra (PT ⇄ ES).
+            if (data.sourceLang && data.sourceLang === target) {
+                target = target === 'es' ? 'pt' : 'es';
+                data = await call(target);
+            }
+            msg.audioTranslation = { translation: data.translation, sourceLang: data.sourceLang, target: data.target || target };
+            if (!msg.transcript) msg.transcript = data.transcript;
+            renderMessages();
+        } catch (err) {
+            if (btn) { btn.disabled = false; btn.textContent = '🌐 Traduzir áudio'; }
+            alert('⚠️ ' + err.message);
+        }
+    }
+    function speakAudioTranslation(msgId) {
+        const msg = findMessageById(msgId);
+        const tr = msg && msg.audioTranslation;
+        if (!tr || !window.speechSynthesis) return;
+        const u = new SpeechSynthesisUtterance(tr.translation);
+        u.lang = { pt: 'pt-PT', es: 'es-ES', en: 'en-GB', fr: 'fr-FR' }[tr.target] || tr.target;
+        u.rate = 0.95;
+        speechSynthesis.cancel();
+        speechSynthesis.speak(u);
+    }
     function smartReplyLastMessage() {
         const chat = APP.chats.find(c => c.id === APP.currentChatId);
         if (!chat || chat.type === 'ai') return null;
@@ -9454,10 +9542,17 @@
             const transcriptHtml = msg.transcript
                 ? `<div class="msg-transcript" style="font-size:11px;opacity:0.75;font-style:italic;margin-top:3px;max-width:220px;">📝 "${escapeHtml(msg.transcript)}"</div>`
                 : `<button class="transcribe-btn" onclick="transcribeAudioMessage('${msg.id}', this)" title="Transcrever com IA" style="background:var(--bg-tertiary);border:none;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;color:inherit;margin-top:4px;">📝 Transcrever</button>`;
+            const tr = msg.audioTranslation;
+            const translateHtml = tr
+                ? `<div class="msg-audio-translation" style="font-size:12px;margin-top:4px;max-width:240px;background:rgba(124,92,255,.12);border-radius:8px;padding:6px 8px;">
+                    <div style="opacity:.7;font-size:11px;">🌐 ${escapeHtml((tr.sourceLang || '?').toUpperCase())} → ${escapeHtml(tr.target.toUpperCase())}</div>
+                    <div class="msg-audio-translation-text">${escapeHtml(tr.translation)}</div>
+                    <button onclick="speakAudioTranslation('${msg.id}')" style="background:none;border:0;color:inherit;cursor:pointer;font-size:12px;padding:2px 0;">🔊 Ouvir</button></div>`
+                : `<button class="translate-audio-btn" onclick="translateAudioMessage('${msg.id}', this)" title="Traduzir este áudio" style="background:var(--bg-tertiary);border:none;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;color:inherit;margin-top:4px;margin-left:4px;">🌐 Traduzir áudio</button>`;
             return `<div style="display:flex;align-items:center;gap:6px;margin-top:4px;">
                 <audio controls id="audio_${msg.id}" src="${msg.fileData}" style="max-width:200px;"></audio>
                 <button onclick="cycleAudioSpeed('audio_${msg.id}', this)" title="Velocidade de reprodução" style="background:var(--bg-tertiary);border:none;border-radius:6px;padding:3px 7px;font-size:11px;cursor:pointer;color:inherit;flex:0 0 auto;">1x</button>
-            </div>${transcriptHtml}`;
+            </div>${transcriptHtml}${translateHtml}`;
         }
         return `<a href="${msg.fileData}" download="${msg.fileName || 'ficheiro'}" style="display:flex;align-items:center;gap:6px;background:rgba(0,0,0,0.15);padding:8px;border-radius:8px;margin-top:4px;color:inherit;text-decoration:none;">📄 <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${msg.fileName || 'ficheiro'}</span></a>`;
     }
@@ -12752,6 +12847,7 @@
     // nesse caso NÃO reenviamos 'end_call', senão os dois lados ficam ecoando o evento um
     // para o outro para sempre e a sala fica "presa", impedindo novas chamadas depois.
     function endCall(remoteInitiated) {
+        try { if (CAPTIONS.active || document.getElementById('captionRequestBar')) stopLiveCaptions(); } catch (e) {}
         // Para sempre o toque primeiro, mesmo que a chamada nunca tenha chegado a
         // ficar "ativa" — uma chamada só a tocar (ainda não aceite) não marca
         // APP.callActive, e sem isto, se quem ligou desistisse antes de a pessoa

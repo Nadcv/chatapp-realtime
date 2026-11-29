@@ -1,5 +1,5 @@
 // Service Worker do NADIO — instalação como app (PWA) + notificações push.
-const CACHE_NAME = 'chatapp-shell-v7'; // v7: atualizações sem perder dados
+const CACHE_NAME = 'chatapp-shell-v8'; // v8: histórias, reels, áudios traduzidos, legendas
 const SHELL_FILES = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png', '/css/app.css', '/js/error-reporter.js', '/js/app.js', '/js/feed.js', '/js/rail-safety.js', '/js/updater.js', '/js/icons.js'];
 
 self.addEventListener('install', (event) => {

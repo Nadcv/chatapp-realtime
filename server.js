@@ -5322,6 +5322,31 @@ app.post('/api/transcribe', rateLimit({ name: 'transcribe', windowMs: 15 * 60 * 
     res.json({ text: text.slice(0, 4000) || '[sem fala percetível]' });
   } catch (err) { geminiErrorResponse(res, err, 'transcrição'); }
 });
+// Áudio traduzido: o Gemini transcreve o áudio e traduz para a língua de quem
+// ouve (ex.: português ⇄ espanhol) numa só chamada. Só a pedido (botão), com sessão.
+const AUDIO_TRANSLATE_LANGS = { pt: 'português europeu', es: 'espanhol', en: 'inglês', fr: 'francês' };
+app.post('/api/translate-audio', rateLimit({ name: 'translate-audio', windowMs: 15 * 60 * 1000, max: 40, message: 'Demasiadas traduções seguidas.' }), async (req, res) => {
+  if (!requireSessionPhone(req, res)) return;
+  if (!GEMINI_API_KEY) return res.status(501).json({ error: 'A tradução de áudios precisa do assistente Gemini configurado no servidor (GEMINI_API_KEY).' });
+  const target = AUDIO_TRANSLATE_LANGS[req.body?.target] ? req.body.target : 'pt';
+  const inline = await toGeminiInlineData(req.body?.fileData, req.body?.fileType);
+  if (!inline || !/^audio\/|^video\/webm/.test(inline.mime_type)) return res.status(400).json({ error: 'Áudio inválido ou demasiado grande.' });
+  try {
+    const raw = await callGeminiOnce(
+      [{ role: 'user', parts: [{ text: `Transcreve este áudio e traduz para ${AUDIO_TRANSLATE_LANGS[target]}.` }, { inline_data: inline }] }],
+      `Recebes uma mensagem de voz de uma app de chat. Devolve APENAS um objeto JSON com: "transcript" (o que foi dito, na língua original, exatamente), "sourceLang" (código ISO 639-1 da língua falada, ex. "pt" ou "es") e "translation" (a tradução natural para ${AUDIO_TRANSLATE_LANGS[target]}; se já estiver nessa língua, repete o texto). Se não houver fala percetível, usa "[sem fala percetível]" nos dois textos.`,
+      { generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } }
+    );
+    let data = {};
+    try { data = JSON.parse(raw.replace(/^```(?:json)?|```$/g, '').trim()); } catch (e) { data = { transcript: raw, translation: raw }; }
+    res.json({
+      transcript: String(data.transcript || '').slice(0, 4000) || '[sem fala percetível]',
+      translation: String(data.translation || '').slice(0, 4000) || '[sem fala percetível]',
+      sourceLang: /^[a-z]{2}$/.test(data.sourceLang || '') ? data.sourceLang : null,
+      target
+    });
+  } catch (err) { geminiErrorResponse(res, err, 'tradução de áudio'); }
+});
 app.post('/api/smart-replies', rateLimit({ name: 'smart-replies', windowMs: 15 * 60 * 1000, max: 60, message: 'Demasiados pedidos de sugestões.' }), async (req, res) => {
   if (!requireSessionPhone(req, res)) return;
   if (!GEMINI_API_KEY) return res.status(501).json({ error: 'As respostas sugeridas precisam do assistente Gemini configurado no servidor (GEMINI_API_KEY).' });
@@ -5421,6 +5446,7 @@ app.get('/api/feed', (req, res) => {
   for (let i = feedPosts.length - 1; i >= 0 && out.length < limit; i--) {
     const p = feedPosts[i];
     if (before && p.createdAt >= before) continue;
+    if (req.query.type === 'video' && p.media?.type !== 'video') continue; // Reels: só vídeos
     if (canSeePostsOf(phone, p.authorPhone)) out.push(postForViewer(p, phone));
   }
   res.json({ posts: out, reactions: FEED_REACTIONS, hasMore: out.length === limit, mediaUploads: !!(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) });
@@ -5537,7 +5563,7 @@ app.get('/api/translate', async (req, res) => {
   const { text, target } = req.query;
   if (!text || !target) return res.status(400).json({ error: 'Parâmetros obrigatórios emfalta.' });
   try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(target)}&dt=t&q=${encodeURIComponent(text)}`;
+    const url = `${process.env.TRANSLATE_API_BASE || 'https://translate.googleapis.com'}/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(target)}&dt=t&q=${encodeURIComponent(text)}`; // TRANSLATE_API_BASE: só para os testes
     const r = await fetch(url);
     if (!r.ok) throw new Error('Erro na tradução');
     const data = await r.json();
@@ -9020,9 +9046,24 @@ io.on('connection', (socket) => {
     socket.emit('notes_list', notesByPhone[myPhone]);
   });
 
+  // Legendas da chamada: diretamente para o telefone da outra pessoa (chamadas
+  // 1-para-1) ou para a sala (chamadas de grupo). Texto limitado; nunca para quem bloqueou.
   socket.on('call_caption', (data) => {
-    if (!data?.roomId) return;
-    socket.to(data.roomId).emit('call_caption_received', { text: data.text, name: users[socket.id]?.name || 'Alguém' });
+    const myPhone = users[socket.id]?.phone;
+    if (!myPhone || !data) return;
+    const payload = { text: String(data.text || '').slice(0, 500), lang: /^[a-z]{2}$/.test(data.lang || '') ? data.lang : null, final: data.final !== false, name: accounts[myPhone]?.name || 'Alguém' };
+    if (!payload.text.trim()) return;
+    if (data.toPhone) {
+      if (!accounts[data.toPhone] || (blockedByPhone[data.toPhone] || []).includes(myPhone)) return;
+      deliverToPhone(data.toPhone, 'call_caption_received', payload);
+    } else if (data.roomId && socket.rooms.has(data.roomId)) {
+      socket.to(data.roomId).emit('call_caption_received', payload);
+    }
+  });
+  socket.on('call_captions_request', (data) => {
+    const myPhone = users[socket.id]?.phone;
+    if (!myPhone || !data?.toPhone || !accounts[data.toPhone] || (blockedByPhone[data.toPhone] || []).includes(myPhone)) return;
+    deliverToPhone(data.toPhone, 'call_captions_request', { name: accounts[myPhone].name });
   });
 
   socket.on('user_logout', () => {
