@@ -141,6 +141,25 @@
     }
     window.applyAppUpdate = applyUpdate;
 
+    // ---------- dados guardados para sempre? ----------
+    // Se o servidor não tiver a base de dados (MongoDB) ligada, as contas e as
+    // mensagens apagam-se quando ele reinicia — avisa no ecrã de entrada, com o motivo.
+    async function checkServerStatus() {
+        let st;
+        try { const r = await fetch('/api/status', { cache: 'no-store' }); if (!r.ok) return; st = await r.json(); } catch (e) { return; }
+        window.__serverStatus = st;
+        const note = document.getElementById('serverStatusNote');
+        if (note) {
+            if (st.persistent) { note.style.display = 'none'; }
+            else {
+                note.innerHTML = '⚠️ <b>Servidor sem base de dados ligada.</b> As contas e mensagens apagam-se quando o servidor reinicia — por isso pode ser preciso criar a conta outra vez.' + (st.reason ? `<br><small>Motivo: ${escapeHtml(st.reason)}</small>` : '');
+                note.style.display = 'block';
+            }
+        }
+    }
+    window.checkServerStatus = checkServerStatus;
+    checkServerStatus();
+
     // ---------- quando verificar ----------
     checkForUpdate();
     setInterval(checkForUpdate, CHECK_EVERY_MS);

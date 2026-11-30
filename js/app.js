@@ -4258,7 +4258,7 @@
         { id: 'pt', name: 'Euronews (Português)', flag: '🇵🇹', cat: 'news', channelId: 'UCUmEPYxmnyQDeRUcFkslmQw' },
         { id: 'es', name: 'Euronews (Español)', flag: '🇪🇸', cat: 'news', channelId: 'UCyoGb3SMlTlB8CLGVH4c8Rw' },
         { id: 'fr', name: 'France 24', flag: '🇫🇷', cat: 'news', channelId: 'UCCCPCZNChQdGa9EkATeye4g' },
-        { id: 'stp2', name: 'TVS (site)', flag: '🇸🇹', cat: 'br', directUrl: 'https://tvs.st/index.php?controller=home&action=tvsplay' },
+        { id: 'stp2', name: 'TVS São Tomé', flag: '🇸🇹', cat: 'br', externalUrl: 'https://tvs.st/index.php?controller=home&action=tvsplay' },
         { id: 'rn', name: 'Record News', flag: '🇧🇷', cat: 'br', channelId: 'UCuiLR4p6wQ3xLEm15pEn1Xw' },
         { id: 'dw', name: 'DW Español', flag: '🇩🇪', cat: 'news', channelId: 'UCT4Jg8h03dD0iN3Pb5L0PMA' },
         { id: 'doce', name: 'El Doce', flag: '🇦🇷', cat: 'other', channelId: 'UCiaePeoCqpU8hBHiNrgkzrA' },
@@ -4334,12 +4334,40 @@
     function showTvInfo(html) { tvEl.info.innerHTML = html; tvEl.info.style.display = html ? 'flex' : 'none'; }
     // Alguns canais não deixam ver o direto dentro de outras apps: fica sempre um link para o YouTube.
     function tvYtLink(url) { const a = document.getElementById('tvYtLink'); if (!a) return; a.style.display = url ? '' : 'none'; if (url) a.href = url; }
+    // Alguns canais não deixam o YouTube mostrar o direto dentro de outras apps
+    // (ou não estão em direto): o leitor do YouTube avisa com um erro (onError,
+    // pela API do iframe) e aí mostra-se logo o botão para ver no YouTube, em vez
+    // de um ecrã preto com "Este vídeo não está disponível".
+    const TV_YT = { channel: null, url: null, timer: null };
+    function tvWatchYoutubeErrors(ch, url) {
+        TV_YT.channel = ch; TV_YT.url = url;
+        clearInterval(TV_YT.timer);
+        let tries = 0;
+        // O leitor só manda eventos depois de lhe dizermos que estamos a ouvir.
+        TV_YT.timer = setInterval(() => {
+            try { tvEl.frame.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 'tv', channel: 'widget' }), '*'); } catch (e) {}
+            if (++tries > 10) clearInterval(TV_YT.timer);
+        }, 1000);
+    }
+    function tvShowYoutubeFallback() {
+        const ch = TV_YT.channel; if (!ch || TV.current !== ch.id) return;
+        clearInterval(TV_YT.timer);
+        tvEl.frame.src = 'about:blank';
+        showTvInfo(`<div><div style="font-size:40px;">${ch.flag}</div><b>${escapeHtml(ch.name)}</b><p>Este canal não deixa ver o direto dentro de outras apps, ou não está em direto agora.</p><a class="btn-small tv-open" href="${escapeHtml(TV_YT.url)}" target="_blank" rel="noopener">Ver no YouTube ↗</a></div>`);
+    }
+    window.addEventListener('message', (e) => {
+        if (!/^https:\/\/www\.youtube(-nocookie)?\.com$/.test(e.origin)) return;
+        let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (err) { return; }
+        if (d && d.event === 'onError') tvShowYoutubeFallback();
+        else if (d && d.event === 'onReady' || (d && d.event === 'infoDelivery' && d.info && d.info.playerState !== undefined)) clearInterval(TV_YT.timer);
+    });
     async function selectTvChannel(id) {
         const ch = tvAllChannels().find(c => c.id === id);
         if (!ch) return;
         TV.current = id;
         localStorage.setItem('tvLast', id);
         tvYtLink(null);
+        clearInterval(TV_YT.timer); TV_YT.channel = null;
         renderTvChannelTabs();
         showTvInfo('');
         if (ch.externalUrl) {
@@ -4352,7 +4380,7 @@
         if (ch.videoId) { tvEl.frame.src = `https://www.youtube.com/embed/${encodeURIComponent(ch.videoId)}?autoplay=1`; return; }
         // Com o ID do canal, o próprio YouTube (no telemóvel de quem vê) escolhe o
         // direto atual — não depende do servidor, que o YouTube às vezes bloqueia.
-        const liveEmbed = (cid) => { showTvInfo(''); tvYtLink(`https://www.youtube.com/channel/${encodeURIComponent(cid)}/live`); tvEl.frame.src = `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(cid)}&autoplay=1`; };
+        const liveEmbed = (cid) => { showTvInfo(''); const yt = `https://www.youtube.com/channel/${encodeURIComponent(cid)}/live`; tvYtLink(yt); tvWatchYoutubeErrors(ch, yt); tvEl.frame.src = `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(cid)}&autoplay=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`; };
         if (ch.channelId) return liveEmbed(ch.channelId);
         // Só @nome (canais acrescentados pelo administrador): pergunta ao servidor qual é o direto atual.
         tvEl.frame.src = 'about:blank';
@@ -4361,7 +4389,7 @@
             const r = await fetch('/api/tv/resolve?handle=' + encodeURIComponent(ch.handle));
             const d = await r.json();
             if (TV.current !== id) return; // entretanto escolheu outro canal
-            if (r.ok && d.videoId && d.live) { showTvInfo(''); tvYtLink(`https://www.youtube.com/watch?v=${encodeURIComponent(d.videoId)}`); tvEl.frame.src = `https://www.youtube.com/embed/${encodeURIComponent(d.videoId)}?autoplay=1`; return; }
+            if (r.ok && d.videoId && d.live) { showTvInfo(''); const yt = `https://www.youtube.com/watch?v=${encodeURIComponent(d.videoId)}`; tvYtLink(yt); tvWatchYoutubeErrors(ch, yt); tvEl.frame.src = `https://www.youtube.com/embed/${encodeURIComponent(d.videoId)}?autoplay=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`; return; }
             if (d.channelId) return liveEmbed(d.channelId);
             showTvInfo(`<div><div style="font-size:40px;">${ch.flag}</div><b>${escapeHtml(ch.name)}</b><p>Este canal não está em direto agora. Tenta mais tarde, ou vê no YouTube.</p><a class="btn-small tv-open" href="https://www.youtube.com/${escapeHtml(ch.handle)}" target="_blank" rel="noopener">Abrir no YouTube ↗</a></div>`);
         } catch (e) {

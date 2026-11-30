@@ -147,7 +147,7 @@ function statsFeature(name) {
   saveStatsSoon();
 }
 // Pedidos que não são "usar uma funcionalidade" (entrar, painel, erros, etc.).
-const STATS_IGNORED_FEATURES = new Set(['version', 'login', 'register', 'password-reset', 'webauthn', 'device-pairing', 'admin', 'client-error', 'vapid-public-key', 'push-subscribe', 'publish-key', 'invite', 'account', 'upload', 'turn-credentials', 'quote-of-day', 'devices', 'time-spent']);
+const STATS_IGNORED_FEATURES = new Set(['version', 'login', 'register', 'password-reset', 'webauthn', 'device-pairing', 'admin', 'client-error', 'vapid-public-key', 'push-subscribe', 'publish-key', 'invite', 'account', 'upload', 'turn-credentials', 'quote-of-day', 'devices', 'time-spent', 'status']);
 app.use('/api', (req, res, next) => {
   const name = (req.path.split('/')[1] || '').toLowerCase();
   if (name && !STATS_IGNORED_FEATURES.has(name) && /^[a-z0-9-]{2,40}$/.test(name)) statsFeature(name);
@@ -183,6 +183,15 @@ const PENDING_ERROR_ALERTS = [];
 // evitando perdas de informação quando a aplicação reinicia ou faz deploy.
 const MONGO_URI = process.env.MONGO_URI || '';
 let isDbConnected = false;
+// Porque é que os dados estão (ou não) a ser guardados de forma permanente —
+// mostrado em /api/status e no ecrã de entrada, para o dono da app perceber
+// logo quando o MongoDB não está ligado (sem isto, as contas "desaparecem"
+// a cada reinício do servidor e parece um erro de login).
+let dbStatusReason = 'a ligar…';
+function safeDbError(err) {
+  // Nunca mostrar o endereço/senha da base de dados.
+  return String(err && err.message || err || 'erro desconhecido').replace(/mongodb(\+srv)?:\/\/[^\s]+/gi, 'mongodb://…').slice(0, 200);
+}
 
 // Schemas do Mongoose.
 // IMPORTANTE: o Mongoose só grava os campos declarados no schema — qualquer
@@ -497,21 +506,24 @@ async function connectDatabase() {
   const loadFileOnlyStores = () => { loadPinsLocal(); loadDisappearingLocal(); loadStatusesLocal(); loadCallLogLocal(); loadScheduledLocal(); loadMutedLocal(); loadAlertsLocal(); loadArchivedLocal(); loadBlockedLocal(); loadBroadcastsLocal(); loadFoldersLocal(); loadTourismFavoritesLocal(); loadShoppingListLocal(); loadRemindersLocal(); loadRecurringExpensesLocal(); loadScheduledCallsLocal(); loadPinnedChatsLocal(); loadPriceAlertsLocal(); loadTravelHistoryLocal(); loadReportsLocal(); loadStatsLocal(); loadPostsLocal(); loadRailFollowLocal(); loadNotificationsLocal(); loadTvChannelsLocal(); loadChannelsLocal(); };
   if (!MONGO_URI) {
     console.log('⚠️ AVISO: MONGO_URI não definida. A usar ficheiros locais — os dados apagam a cada novo deploy.');
+    dbStatusReason = 'A variável MONGO_URI não está definida no servidor.';
     loadFileOnlyStores();
     loadUsersLocal(); loadMessagesLocal(); loadGroupsLocal(); loadCommunitiesLocal(); loadActivitiesLocal(); loadTodosLocal(); loadGroupEventsLocal(); loadCollabNotesLocal(); loadNotesLocal();
     return;
   }
   try {
-    await mongoose.connect(MONGO_URI);
+    await mongoose.connect(MONGO_URI, { serverSelectionTimeoutMS: 20000 });
     isDbConnected = true;
+    dbStatusReason = 'ok';
     console.log('📦 Base de dados MongoDB Atlas ligada com sucesso! Persistência total ativa.');
     await loadDataFromMongo();
     try { await restoreMirroredFilesFromMongo(); }
     catch (err) { console.error('⚠️ Não foi possível repor os dados guardados no MongoDB (a usar os ficheiros locais):', err.message); }
     loadFileOnlyStores();
   } catch (err) {
-    console.error('⚠️ Não foi possível ligar ao MongoDB (a usar ficheiros locais):', err.message);
+    console.error('⚠️ Não foi possível ligar ao MongoDB (a usar ficheiros locais):', safeDbError(err));
     isDbConnected = false;
+    dbStatusReason = 'Não foi possível ligar ao MongoDB: ' + safeDbError(err);
     loadFileOnlyStores();
     loadUsersLocal(); loadMessagesLocal(); loadGroupsLocal(); loadCommunitiesLocal(); loadActivitiesLocal(); loadTodosLocal(); loadGroupEventsLocal(); loadCollabNotesLocal(); loadNotesLocal();
   }
@@ -1692,6 +1704,17 @@ app.get('/api/tv/resolve', rateLimit({ name: 'tv-resolve', windowMs: 60 * 1000, 
     if (channelId) return res.json({ videoId: null, live: false, channelId });
     res.status(502).json({ error: 'Não foi possível encontrar o direto deste canal agora.' });
   }
+});
+// Estado do servidor para o ecrã de entrada e para o dono da app. Sem segredos:
+// só diz se os dados ficam guardados para sempre (MongoDB) e porquê não.
+app.get('/api/status', (req, res) => {
+  const cloud = getCloudinaryConfig();
+  res.json({
+    database: isDbConnected ? 'mongodb' : 'ficheiros',
+    persistent: isDbConnected,
+    reason: isDbConnected ? null : dbStatusReason,
+    uploads: cloud.configured ? 'ok' : (cloud.placeholder ? 'chaves de exemplo' : 'não configurado')
+  });
 });
 app.get('/api/tv/channels', (req, res) => res.json({ channels: customTvChannels }));
 function tvAdminPhone(req, res) {
@@ -5818,7 +5841,7 @@ app.get('/api/feed', (req, res) => {
     if (query && !postMatchesQuery(p, query)) continue; // pesquisa / #hashtag
     if (canSeePostsOf(phone, p.authorPhone)) out.push(postForViewer(p, phone));
   }
-  res.json({ posts: out, reactions: FEED_REACTIONS, hasMore: out.length === limit, mediaUploads: !!(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) });
+  res.json({ posts: out, reactions: FEED_REACTIONS, hasMore: out.length === limit, mediaUploads: getCloudinaryConfig().configured });
 });
 app.post('/api/feed', rateLimit({ name: 'feed-post', windowMs: 60 * 60 * 1000, max: 30, message: 'Demasiadas publicações seguidas.' }), (req, res) => {
   const phone = feedSessionPhone(req, res); if (!phone) return;
@@ -5965,11 +5988,29 @@ app.get('/api/translate', async (req, res) => {
 // para ninguém conseguir usar a assinatura para outra coisa — e só a quem tem
 // sessão. A assinatura vale 1 hora (regra do Cloudinary). Limite do plano grátis
 // do Cloudinary: 100 MB por vídeo, 10 MB por foto.
+// Configuração do Cloudinary: aceita as 3 variáveis (CLOUDINARY_CLOUD_NAME,
+// CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET) ou só CLOUDINARY_URL
+// (cloudinary://CHAVE:SEGREDO@NOME), que é o que o painel do Cloudinary mostra.
+// Valores de exemplo copiados do painel (com <your_api_key>) contam como "não
+// configurado", com um aviso claro em vez do erro "Invalid api_key".
+function getCloudinaryConfig() {
+  const clean = (v) => String(v || '').trim().replace(/^CLOUDINARY_[A-Z_]+=/, '').trim();
+  let cloudName = clean(process.env.CLOUDINARY_CLOUD_NAME), apiKey = clean(process.env.CLOUDINARY_API_KEY), apiSecret = clean(process.env.CLOUDINARY_API_SECRET);
+  const urls = [process.env.CLOUDINARY_URL, process.env.CLOUDINARY_API_KEY, process.env.CLOUDINARY_API_SECRET].map(clean).filter((v) => v.startsWith('cloudinary://'));
+  for (const u of urls) {
+    const m = u.match(/^cloudinary:\/\/([^:]+):([^@]+)@(.+)$/);
+    if (m) { apiKey = m[1]; apiSecret = m[2]; cloudName = cloudName && !cloudName.startsWith('cloudinary://') ? cloudName : m[3]; break; }
+  }
+  const placeholder = [cloudName, apiKey, apiSecret].some((v) => /<[^>]*>|your_api|api_key|api_secret/i.test(v));
+  const configured = !!(cloudName && apiKey && apiSecret) && !placeholder;
+  return { configured, placeholder, cloudName, apiKey, apiSecret };
+}
 app.post('/api/upload/sign', rateLimit({ name: 'upload-sign', windowMs: 60 * 60 * 1000, max: 60, message: 'Demasiados envios seguidos.' }), (req, res) => {
   const token = req.headers['x-auth-token'] || req.body?.token;
   if (!token || !sessions[token]) return res.status(401).json({ error: 'Sessão inválida. Volta a entrar na app.' });
-  const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } = process.env;
-  if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_API_KEY || !CLOUDINARY_API_SECRET) return res.json({ configured: false });
+  const cfg = getCloudinaryConfig();
+  if (!cfg.configured) return res.json({ configured: false, error: cfg.placeholder ? 'O Cloudinary está mal configurado no servidor: as variáveis têm o texto de exemplo (<your_api_key>) em vez das chaves verdadeiras.' : undefined });
+  const CLOUDINARY_CLOUD_NAME = cfg.cloudName, CLOUDINARY_API_KEY = cfg.apiKey, CLOUDINARY_API_SECRET = cfg.apiSecret;
   const timestamp = Math.floor(Date.now() / 1000);
   const folder = 'nadio-feed';
   const signature = crypto.createHash('sha1').update(`folder=${folder}&timestamp=${timestamp}${CLOUDINARY_API_SECRET}`).digest('hex');
@@ -5980,8 +6021,9 @@ app.post('/api/upload/sign', rateLimit({ name: 'upload-sign', windowMs: 60 * 60 
 app.post('/api/upload', async (req, res) => {
   const { fileData } = req.body || {};
   if (!fileData) return res.status(400).json({ error: 'Sem ficheiro.' });
-  const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } = process.env;
-  if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_API_KEY || !CLOUDINARY_API_SECRET) {
+  const cfg = getCloudinaryConfig();
+  const CLOUDINARY_CLOUD_NAME = cfg.cloudName, CLOUDINARY_API_KEY = cfg.apiKey, CLOUDINARY_API_SECRET = cfg.apiSecret;
+  if (!cfg.configured) {
     return res.json({ success: false, configured: false }); // o cliente usa o base64 normalmente, sem erro
   }
   // Só quem tem sessão iniciada pode enviar para o Cloudinary da app (senão
@@ -9778,9 +9820,11 @@ connectDatabase().then(async () => {
   await loadStoredSessions();
   await initPush();
 
-  const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } = process.env;
-  if (CLOUDINARY_CLOUD_NAME && CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET) {
-    console.log(`☁️ Cloudinary ligado (cloud "${CLOUDINARY_CLOUD_NAME}") — fotos/áudios/documentos passam a ser guardados lá, não em base64.`);
+  const cloudCfg = getCloudinaryConfig();
+  if (cloudCfg.placeholder) {
+    console.log('⚠️ Cloudinary MAL configurado: as variáveis CLOUDINARY_* têm o texto de exemplo (<your_api_key>/<your_api_secret>) em vez das chaves verdadeiras.');
+  } else if (cloudCfg.configured) {
+    console.log(`☁️ Cloudinary ligado (cloud "${cloudCfg.cloudName}") — fotos/áudios/documentos passam a ser guardados lá, não em base64.`);
   } else {
     console.log('⚠️ Cloudinary não configurado — fotos/áudios/documentos continuam em base64 (ver secção "Ficheiros em armazenamento externo" no README).');
   }

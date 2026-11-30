@@ -234,7 +234,7 @@
     window.nadioUploadToCloudinary = (blob, onProgress) => uploadToCloudinary(blob, onProgress || (() => {}));
     function uploadToCloudinary(blob, onProgress) {
         return api('/api/upload/sign', { method: 'POST', headers: authHeaders(true), body: '{}' }).then((sig) => {
-            if (!sig.configured) throw new Error('Fotos e vídeos precisam do Cloudinary configurado no servidor.');
+            if (!sig.configured) throw new Error(sig.error || 'Fotos e vídeos precisam do Cloudinary configurado no servidor.');
             return new Promise((resolve, reject) => {
                 const form = new FormData();
                 form.append('file', blob);

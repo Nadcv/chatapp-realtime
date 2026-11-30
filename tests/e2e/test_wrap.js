@@ -28,7 +28,7 @@ const { chromium } = require('playwright');
   // 412px, e não seria suposto caberem. O que interessa aqui é que os
   // primeiros ficam visíveis sem precisar de deslizar, e nenhum fica cortado
   // a meio (todos com a largura completa, mesmo os que só aparecem ao deslizar).
-  const names = ['Euronews (Português)', 'Euronews (Español)', 'France 24', 'TVS (site)', 'Record News', 'DW Español', 'El Doce'];
+  const names = ['Euronews (Português)', 'Euronews (Español)', 'France 24', 'TVS São Tomé', 'Record News', 'DW Español', 'El Doce'];
   let firstVisibleNoScroll = true;
   let noneClipped = true;
   for (const name of names) {
