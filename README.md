@@ -265,6 +265,7 @@ Se o ecrã de entrada mostrar **"⚠️ Servidor sem base de dados ligada"**, o 
   1. A variável `MONGO_URI` não está definida no Render (Environment).
   2. Ainda tem `<password>` no texto, em vez da senha verdadeira do utilizador da base de dados.
   3. No MongoDB Atlas, em **Network Access**, falta permitir `0.0.0.0/0`. O Render não tem um IP fixo.
+- A app aceita o nome `MONGO_URI` e também `MONGODB_URI`, `MONGO_URL`, `MONGODB_URL` ou `DATABASE_URL`. Limpa espaços e aspas coladas por engano e explica em português o erro do Atlas: senha errada, Network Access ou endereço errado.
 - Depois de corrigir, o servidor reinicia sozinho no Render. A partir daí, as contas criadas ficam guardadas para sempre.
 
 ### Fotos e vídeos: "Cloudinary: Invalid api_key"

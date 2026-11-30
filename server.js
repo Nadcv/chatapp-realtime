@@ -181,7 +181,36 @@ const PENDING_ERROR_ALERTS = [];
 // ==================== BASE DE DADOS (MongoDB Atlas / Persistência Total) ====================
 // Configuração para guardar permanentemente contas, grupos e mensagens na nuvem,
 // evitando perdas de informação quando a aplicação reinicia ou faz deploy.
-const MONGO_URI = process.env.MONGO_URI || '';
+// Aceita o nome mais comum (MONGO_URI) e as variações que costumam aparecer
+// nos guias (MONGODB_URI, MONGO_URL, MONGODB_URL, DATABASE_URL), e limpa os
+// erros de colagem mais frequentes: espaços, aspas, "MONGO_URI=" colado no
+// valor. O texto de exemplo do Atlas (<password>, <db_password>) é detetado e
+// explicado em /api/status em vez de dar só "bad auth".
+const MONGO_ENV_NAMES = ['MONGO_URI', 'MONGODB_URI', 'MONGO_URL', 'MONGODB_URL', 'DATABASE_URL'];
+function resolveMongoUri() {
+  // MONGO_URI definida mas vazia = sem base de dados de propósito (usado nos testes).
+  if ('MONGO_URI' in process.env && !String(process.env.MONGO_URI).trim()) return { uri: '', name: null, problem: null };
+  for (const name of MONGO_ENV_NAMES) {
+    let v = String(process.env[name] || '').trim();
+    if (!v) continue;
+    v = v.replace(/^[A-Z_]+\s*=\s*/, '').trim().replace(/^["']|["']$/g, '').trim();
+    if (!/^mongodb(\+srv)?:\/\//i.test(v)) { if (name === 'DATABASE_URL') continue; return { uri: '', name, problem: `A variável ${name} não começa por mongodb+srv:// (ou mongodb://). Copia outra vez a "connection string" do Atlas (Connect → Drivers).` }; }
+    if (/<[^>]*>/.test(v)) return { uri: '', name, problem: `A variável ${name} ainda tem o texto de exemplo do Atlas (por exemplo <password> ou <db_password>). Troca-o pela senha verdadeira do utilizador da base de dados, sem os sinais < >.` };
+    return { uri: v, name, problem: null };
+  }
+  return { uri: '', name: null, problem: null };
+}
+const MONGO_CONFIG = resolveMongoUri();
+const MONGO_URI = MONGO_CONFIG.uri;
+// Traduz os erros de ligação mais comuns do MongoDB Atlas em passos concretos.
+function explainMongoError(err) {
+  const m = String(err && err.message || '');
+  if (/bad auth|authentication failed|auth failed/i.test(m)) return 'O utilizador ou a senha da base de dados estão errados (Atlas → Database Access). Se a senha tiver símbolos como @ : / ? # %, cria uma senha só com letras e números.';
+  if (/whitelist|not authorized|IP that isn't|Could not connect to any servers|ReplicaSetNoPrimary|Server selection timed out|ETIMEDOUT|timed out/i.test(m)) return 'O Atlas não deixou o servidor ligar-se. No Atlas → Network Access, adiciona 0.0.0.0/0 ("Allow access from anywhere") — o Render não tem um endereço fixo.';
+  if (/ENOTFOUND|querySrv|getaddrinfo/i.test(m)) return 'O endereço do cluster está errado (a parte depois do @). Copia outra vez a "connection string" do Atlas.';
+  if (/Invalid scheme|Invalid connection string|URI malformed|must be URL-encoded/i.test(m)) return 'A "connection string" está mal escrita. Se a senha tiver símbolos (@ : / ? # %), cria uma senha só com letras e números.';
+  return null;
+}
 let isDbConnected = false;
 // Porque é que os dados estão (ou não) a ser guardados de forma permanente —
 // mostrado em /api/status e no ecrã de entrada, para o dono da app perceber
@@ -505,8 +534,8 @@ async function connectDatabase() {
   // cópia guardada lá (ver "ESPELHO NO MONGODB" acima).
   const loadFileOnlyStores = () => { loadPinsLocal(); loadDisappearingLocal(); loadStatusesLocal(); loadCallLogLocal(); loadScheduledLocal(); loadMutedLocal(); loadAlertsLocal(); loadArchivedLocal(); loadBlockedLocal(); loadBroadcastsLocal(); loadFoldersLocal(); loadTourismFavoritesLocal(); loadShoppingListLocal(); loadRemindersLocal(); loadRecurringExpensesLocal(); loadScheduledCallsLocal(); loadPinnedChatsLocal(); loadPriceAlertsLocal(); loadTravelHistoryLocal(); loadReportsLocal(); loadStatsLocal(); loadPostsLocal(); loadRailFollowLocal(); loadNotificationsLocal(); loadTvChannelsLocal(); loadChannelsLocal(); };
   if (!MONGO_URI) {
-    console.log('⚠️ AVISO: MONGO_URI não definida. A usar ficheiros locais — os dados apagam a cada novo deploy.');
-    dbStatusReason = 'A variável MONGO_URI não está definida no servidor.';
+    dbStatusReason = MONGO_CONFIG.problem || 'A variável MONGO_URI não está definida no servidor.';
+    console.log('⚠️ AVISO: sem MongoDB — ' + dbStatusReason + ' A usar ficheiros locais — os dados apagam a cada novo deploy.');
     loadFileOnlyStores();
     loadUsersLocal(); loadMessagesLocal(); loadGroupsLocal(); loadCommunitiesLocal(); loadActivitiesLocal(); loadTodosLocal(); loadGroupEventsLocal(); loadCollabNotesLocal(); loadNotesLocal();
     return;
@@ -515,7 +544,7 @@ async function connectDatabase() {
     await mongoose.connect(MONGO_URI, { serverSelectionTimeoutMS: 20000 });
     isDbConnected = true;
     dbStatusReason = 'ok';
-    console.log('📦 Base de dados MongoDB Atlas ligada com sucesso! Persistência total ativa.');
+    console.log(`📦 Base de dados MongoDB Atlas ligada com sucesso (variável ${MONGO_CONFIG.name})! Persistência total ativa.`);
     await loadDataFromMongo();
     try { await restoreMirroredFilesFromMongo(); }
     catch (err) { console.error('⚠️ Não foi possível repor os dados guardados no MongoDB (a usar os ficheiros locais):', err.message); }
@@ -523,7 +552,7 @@ async function connectDatabase() {
   } catch (err) {
     console.error('⚠️ Não foi possível ligar ao MongoDB (a usar ficheiros locais):', safeDbError(err));
     isDbConnected = false;
-    dbStatusReason = 'Não foi possível ligar ao MongoDB: ' + safeDbError(err);
+    dbStatusReason = (explainMongoError(err) || 'Não foi possível ligar ao MongoDB.') + ' (Detalhe: ' + safeDbError(err) + ')';
     loadFileOnlyStores();
     loadUsersLocal(); loadMessagesLocal(); loadGroupsLocal(); loadCommunitiesLocal(); loadActivitiesLocal(); loadTodosLocal(); loadGroupEventsLocal(); loadCollabNotesLocal(); loadNotesLocal();
   }
@@ -1713,6 +1742,7 @@ app.get('/api/status', (req, res) => {
     database: isDbConnected ? 'mongodb' : 'ficheiros',
     persistent: isDbConnected,
     reason: isDbConnected ? null : dbStatusReason,
+    databaseVariable: MONGO_CONFIG.name,
     uploads: cloud.configured ? 'ok' : (cloud.placeholder ? 'chaves de exemplo' : 'não configurado')
   });
 });
