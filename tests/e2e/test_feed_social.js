@@ -67,6 +67,8 @@ const req = (method, url, token, body) => fetch(B + url, { method, headers: { 'C
     console.log('O sino mostra as notificações (comentário e reação) e limpa o contador:', items.length === 2 && items.some(t => t.includes('comentou')) && items.some(t => t.includes('reagiu')) && (await pa.evaluate(() => document.getElementById('notifBadge').style.display)) === 'none');
     await pa.click('#notifList .notif-item:has-text("comentou")');
     await pa.waitForSelector('#modalFeedComments.active', { timeout: 5000 }).catch(() => {});
+    // Os comentários chegam do servidor depois de o ecrã abrir (mais devagar quando o CI está carregado).
+    await pa.waitForFunction(() => document.getElementById('feedCommentsList').textContent.includes('Que inveja!'), { timeout: 8000 }).catch(() => {});
     console.log('Tocar numa notificação de comentário abre os comentários:', (await pa.textContent('#feedCommentsList')).includes('Que inveja!'));
     await pa.evaluate(() => closeModal('modalFeedComments'));
 
