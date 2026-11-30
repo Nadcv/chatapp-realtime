@@ -27,10 +27,10 @@ const { chromium } = require('playwright');
   console.log('Count:', buttons.length);
 
   // Click the TVS (site) one to verify directUrl wiring
-  await page.click('#tvTabs button:has-text("TVS (site)")');
+  await page.click('#tvTabs button:has-text("TVS São Tomé")');
   await page.waitForTimeout(300);
   const src1 = await page.getAttribute('#tvFrame', 'src');
-  console.log('TVS (site) iframe src:', src1);
+  console.log('TVS São Tomé (abre no site oficial), iframe src:', src1);
 
   // Click Record News to verify it still uses youtube embed
   await page.click('#tvTabs button:has-text("Record News")');

@@ -231,9 +231,10 @@
         document.getElementById('feedComposerStatus').textContent = m.type === 'video' ? `Vídeo de ${mb} MB` : '';
     }
     window.clearFeedMedia = () => setFeedMedia(null);
+    window.nadioUploadToCloudinary = (blob, onProgress) => uploadToCloudinary(blob, onProgress || (() => {}));
     function uploadToCloudinary(blob, onProgress) {
         return api('/api/upload/sign', { method: 'POST', headers: authHeaders(true), body: '{}' }).then((sig) => {
-            if (!sig.configured) throw new Error('Fotos e vídeos precisam do Cloudinary configurado no servidor.');
+            if (!sig.configured) throw new Error(sig.error || 'Fotos e vídeos precisam do Cloudinary configurado no servidor.');
             return new Promise((resolve, reject) => {
                 const form = new FormData();
                 form.append('file', blob);
@@ -450,7 +451,7 @@
     };
 
     // ---------- notificações ----------
-    const NOTIF_ICON = { feed_reaction: '❤️', feed_comment: '💬', mention: '@', rail_alert: '🚆', live: '🔴' };
+    const NOTIF_ICON = { feed_reaction: '❤️', feed_comment: '💬', mention: '@', rail_alert: '🚆', live: '🔴', channel: '📣', aroom: '🎙️' };
     function setNotifBadge(n) {
         const b = document.getElementById('notifBadge');
         if (!b) return;
@@ -468,7 +469,7 @@
         document.getElementById('modalNotifications').classList.add('active');
         try {
             const data = await api('/api/notifications', { headers: authHeaders() });
-            list.innerHTML = data.notifications.length ? data.notifications.map(n => `<button class="notif-item${n.read ? '' : ' unread'}" onclick="openNotification('${n.id}','${n.type}','${escapeHtml(n.liveId || n.postId || '')}')">
+            list.innerHTML = data.notifications.length ? data.notifications.map(n => `<button class="notif-item${n.read ? '' : ' unread'}" onclick="openNotification('${n.id}','${n.type}','${escapeHtml(n.liveId || n.roomId || n.channelId || n.postId || '')}')">
                 <span class="notif-icon">${NOTIF_ICON[n.type] || '🔔'}</span>
                 <span class="notif-text">${escapeHtml(n.text)}<small>${escapeHtml(timeAgo(n.createdAt))}</small></span></button>`).join('')
                 : '<p class="feed-empty">Sem notificações por agora. 🎉</p>';
@@ -479,6 +480,8 @@
         closeModal('modalNotifications');
         if (type === 'rail_alert') { openRailSafetyScreen(); switchRailSafetyTab('alerts'); return; }
         if (type === 'live') { if (typeof joinLive === 'function') joinLive(postId); return; }
+        if (type === 'aroom') { if (typeof joinAudioRoom === 'function') joinAudioRoom(postId); return; }
+        if (type === 'channel') { if (typeof openChannel === 'function') { openChannelsScreen(); openChannel(postId); } return; }
         if (!postId) return;
         if (!document.getElementById('feedScreen').classList.contains('active')) openFeedScreen();
         if (type === 'feed_comment' || type === 'mention') { openFeedComments(postId); return; }

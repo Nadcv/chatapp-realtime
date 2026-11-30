@@ -147,7 +147,7 @@ function statsFeature(name) {
   saveStatsSoon();
 }
 // Pedidos que não são "usar uma funcionalidade" (entrar, painel, erros, etc.).
-const STATS_IGNORED_FEATURES = new Set(['version', 'login', 'register', 'password-reset', 'webauthn', 'device-pairing', 'admin', 'client-error', 'vapid-public-key', 'push-subscribe', 'publish-key', 'invite', 'account', 'upload', 'turn-credentials', 'quote-of-day', 'devices', 'time-spent']);
+const STATS_IGNORED_FEATURES = new Set(['version', 'login', 'register', 'password-reset', 'webauthn', 'device-pairing', 'admin', 'client-error', 'vapid-public-key', 'push-subscribe', 'publish-key', 'invite', 'account', 'upload', 'turn-credentials', 'quote-of-day', 'devices', 'time-spent', 'status']);
 app.use('/api', (req, res, next) => {
   const name = (req.path.split('/')[1] || '').toLowerCase();
   if (name && !STATS_IGNORED_FEATURES.has(name) && /^[a-z0-9-]{2,40}$/.test(name)) statsFeature(name);
@@ -183,6 +183,15 @@ const PENDING_ERROR_ALERTS = [];
 // evitando perdas de informação quando a aplicação reinicia ou faz deploy.
 const MONGO_URI = process.env.MONGO_URI || '';
 let isDbConnected = false;
+// Porque é que os dados estão (ou não) a ser guardados de forma permanente —
+// mostrado em /api/status e no ecrã de entrada, para o dono da app perceber
+// logo quando o MongoDB não está ligado (sem isto, as contas "desaparecem"
+// a cada reinício do servidor e parece um erro de login).
+let dbStatusReason = 'a ligar…';
+function safeDbError(err) {
+  // Nunca mostrar o endereço/senha da base de dados.
+  return String(err && err.message || err || 'erro desconhecido').replace(/mongodb(\+srv)?:\/\/[^\s]+/gi, 'mongodb://…').slice(0, 200);
+}
 
 // Schemas do Mongoose.
 // IMPORTANTE: o Mongoose só grava os campos declarados no schema — qualquer
@@ -405,7 +414,7 @@ const MIRRORED_FILES = new Set([
   'muted.json', 'archived.json', 'pinned-chats.json', 'blocked.json', 'broadcasts.json',
   'folders.json', 'tourism-favorites.json', 'shopping-list.json', 'reminders.json',
   'recurring-expenses.json', 'scheduled-calls.json', 'roadalerts.json',
-  'price-alerts.json', 'travel-history.json', 'reports.json', 'stats.json', 'posts.json', 'rail-follow.json', 'notifications.json', 'saved.json', 'tv-channels.json'
+  'price-alerts.json', 'travel-history.json', 'reports.json', 'stats.json', 'posts.json', 'rail-follow.json', 'notifications.json', 'saved.json', 'tv-channels.json', 'channels.json', 'channel-posts.json'
 ]);
 // Gravações seguidas do mesmo ficheiro (ex.: várias chamadas a terminar) são
 // juntadas numa só ida ao MongoDB, no máximo uma a cada MIRROR_DEBOUNCE_MS.
@@ -494,24 +503,27 @@ async function connectDatabase() {
   // histórico de chamadas, agendamento, silenciar...) usam sempre ficheiro
   // local; com o MongoDB ligado, esse ficheiro é antes reposto a partir da
   // cópia guardada lá (ver "ESPELHO NO MONGODB" acima).
-  const loadFileOnlyStores = () => { loadPinsLocal(); loadDisappearingLocal(); loadStatusesLocal(); loadCallLogLocal(); loadScheduledLocal(); loadMutedLocal(); loadAlertsLocal(); loadArchivedLocal(); loadBlockedLocal(); loadBroadcastsLocal(); loadFoldersLocal(); loadTourismFavoritesLocal(); loadShoppingListLocal(); loadRemindersLocal(); loadRecurringExpensesLocal(); loadScheduledCallsLocal(); loadPinnedChatsLocal(); loadPriceAlertsLocal(); loadTravelHistoryLocal(); loadReportsLocal(); loadStatsLocal(); loadPostsLocal(); loadRailFollowLocal(); loadNotificationsLocal(); loadTvChannelsLocal(); };
+  const loadFileOnlyStores = () => { loadPinsLocal(); loadDisappearingLocal(); loadStatusesLocal(); loadCallLogLocal(); loadScheduledLocal(); loadMutedLocal(); loadAlertsLocal(); loadArchivedLocal(); loadBlockedLocal(); loadBroadcastsLocal(); loadFoldersLocal(); loadTourismFavoritesLocal(); loadShoppingListLocal(); loadRemindersLocal(); loadRecurringExpensesLocal(); loadScheduledCallsLocal(); loadPinnedChatsLocal(); loadPriceAlertsLocal(); loadTravelHistoryLocal(); loadReportsLocal(); loadStatsLocal(); loadPostsLocal(); loadRailFollowLocal(); loadNotificationsLocal(); loadTvChannelsLocal(); loadChannelsLocal(); };
   if (!MONGO_URI) {
     console.log('⚠️ AVISO: MONGO_URI não definida. A usar ficheiros locais — os dados apagam a cada novo deploy.');
+    dbStatusReason = 'A variável MONGO_URI não está definida no servidor.';
     loadFileOnlyStores();
     loadUsersLocal(); loadMessagesLocal(); loadGroupsLocal(); loadCommunitiesLocal(); loadActivitiesLocal(); loadTodosLocal(); loadGroupEventsLocal(); loadCollabNotesLocal(); loadNotesLocal();
     return;
   }
   try {
-    await mongoose.connect(MONGO_URI);
+    await mongoose.connect(MONGO_URI, { serverSelectionTimeoutMS: 20000 });
     isDbConnected = true;
+    dbStatusReason = 'ok';
     console.log('📦 Base de dados MongoDB Atlas ligada com sucesso! Persistência total ativa.');
     await loadDataFromMongo();
     try { await restoreMirroredFilesFromMongo(); }
     catch (err) { console.error('⚠️ Não foi possível repor os dados guardados no MongoDB (a usar os ficheiros locais):', err.message); }
     loadFileOnlyStores();
   } catch (err) {
-    console.error('⚠️ Não foi possível ligar ao MongoDB (a usar ficheiros locais):', err.message);
+    console.error('⚠️ Não foi possível ligar ao MongoDB (a usar ficheiros locais):', safeDbError(err));
     isDbConnected = false;
+    dbStatusReason = 'Não foi possível ligar ao MongoDB: ' + safeDbError(err);
     loadFileOnlyStores();
     loadUsersLocal(); loadMessagesLocal(); loadGroupsLocal(); loadCommunitiesLocal(); loadActivitiesLocal(); loadTodosLocal(); loadGroupEventsLocal(); loadCollabNotesLocal(); loadNotesLocal();
   }
@@ -1692,6 +1704,17 @@ app.get('/api/tv/resolve', rateLimit({ name: 'tv-resolve', windowMs: 60 * 1000, 
     if (channelId) return res.json({ videoId: null, live: false, channelId });
     res.status(502).json({ error: 'Não foi possível encontrar o direto deste canal agora.' });
   }
+});
+// Estado do servidor para o ecrã de entrada e para o dono da app. Sem segredos:
+// só diz se os dados ficam guardados para sempre (MongoDB) e porquê não.
+app.get('/api/status', (req, res) => {
+  const cloud = getCloudinaryConfig();
+  res.json({
+    database: isDbConnected ? 'mongodb' : 'ficheiros',
+    persistent: isDbConnected,
+    reason: isDbConnected ? null : dbStatusReason,
+    uploads: cloud.configured ? 'ok' : (cloud.placeholder ? 'chaves de exemplo' : 'não configurado')
+  });
 });
 app.get('/api/tv/channels', (req, res) => res.json({ channels: customTvChannels }));
 function tvAdminPhone(req, res) {
@@ -5549,6 +5572,176 @@ function endLive(liveId, reason) {
   delete lives[liveId];
 }
 
+// ==================== CANAIS PÚBLICOS (como os Canais do WhatsApp) ====================
+// Qualquer pessoa (ou negócio) cria um canal; outras pessoas seguem-no e recebem
+// as publicações. Só quem criou o canal publica; quem segue pode reagir. Os
+// seguidores não se veem uns aos outros (só o número). Quem foi bloqueado pelo
+// dono do canal não o vê. Guardado em channels.json e channel-posts.json
+// (ambos vão para o MongoDB, ver MIRRORED_FILES).
+const CHANNELS_FILE = path.join(__dirname, 'channels.json');
+const CHANNEL_POSTS_FILE = path.join(__dirname, 'channel-posts.json');
+const CHANNEL_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+const CHANNELS_PER_OWNER = 3;
+const CHANNEL_POSTS_KEEP = 200; // por canal
+let channels = []; // [{ id, name, description, emoji, ownerPhone, followers: [phone], createdAt, lastPostAt }]
+let channelPosts = []; // [{ id, channelId, text, media, createdAt, reactions: { emoji: [phone] } }]
+function loadChannelsLocal() {
+  try { if (fs.existsSync(CHANNELS_FILE)) channels = JSON.parse(fs.readFileSync(CHANNELS_FILE, 'utf-8')) || []; } catch (err) { console.error('Erro ao carregar canais:', err.message); }
+  try { if (fs.existsSync(CHANNEL_POSTS_FILE)) channelPosts = JSON.parse(fs.readFileSync(CHANNEL_POSTS_FILE, 'utf-8')) || []; } catch (err) { console.error('Erro ao carregar publicações dos canais:', err.message); }
+}
+function saveChannelsLocal() { writeJsonFileSafe(CHANNELS_FILE, JSON.stringify(channels), (err) => { if (err) console.error('Erro ao salvar canais:', err.message); }); }
+function saveChannelPostsLocal() { writeJsonFileSafe(CHANNEL_POSTS_FILE, JSON.stringify(channelPosts), (err) => { if (err) console.error('Erro ao salvar publicações dos canais:', err.message); }); }
+function channelVisibleTo(ch, phone) { return !!ch && !(blockedByPhone[ch.ownerPhone] || []).includes(phone); }
+function channelInfo(ch, viewer) {
+  return { id: ch.id, name: ch.name, description: ch.description, emoji: ch.emoji, createdAt: ch.createdAt, lastPostAt: ch.lastPostAt || null,
+    owner: { name: accounts[ch.ownerPhone]?.name || '—' }, followers: ch.followers.length,
+    following: ch.followers.includes(viewer), mine: ch.ownerPhone === viewer };
+}
+function channelPostForViewer(p, viewer) {
+  const reactions = {}; let myReaction = null;
+  for (const [e, phones] of Object.entries(p.reactions || {})) { if (phones.length) reactions[e] = phones.length; if (phones.includes(viewer)) myReaction = e; }
+  return { id: p.id, channelId: p.channelId, text: p.text, media: p.media, createdAt: p.createdAt, reactions, myReaction };
+}
+function findChannelFor(req, res, phone) {
+  const ch = channels.find((c) => c.id === req.params.id);
+  if (!channelVisibleTo(ch, phone)) { res.status(404).json({ error: 'Canal não encontrado.' }); return null; }
+  return ch;
+}
+app.get('/api/channels', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const q = String(req.query.q || '').trim().toLowerCase().slice(0, 50);
+  const visible = channels.filter((c) => channelVisibleTo(c, phone));
+  const byActivity = (a, b) => String(b.lastPostAt || b.createdAt).localeCompare(String(a.lastPostAt || a.createdAt));
+  const matches = (c) => !q || c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q);
+  res.json({
+    mine: visible.filter((c) => c.ownerPhone === phone).sort(byActivity).map((c) => channelInfo(c, phone)),
+    following: visible.filter((c) => c.ownerPhone !== phone && c.followers.includes(phone) && matches(c)).sort(byActivity).map((c) => channelInfo(c, phone)),
+    discover: visible.filter((c) => c.ownerPhone !== phone && !c.followers.includes(phone) && matches(c)).sort((a, b) => b.followers.length - a.followers.length).slice(0, 50).map((c) => channelInfo(c, phone))
+  });
+});
+app.post('/api/channels', rateLimit({ name: 'channel-create', windowMs: 60 * 60 * 1000, max: 5, message: 'Demasiados canais criados seguidos.' }), (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const name = String(req.body?.name || '').trim().replace(/\s+/g, ' ').slice(0, 50);
+  const description = String(req.body?.description || '').trim().slice(0, 300);
+  const emoji = String(req.body?.emoji || '📣').trim().slice(0, 4) || '📣';
+  if (name.length < 3) return res.status(400).json({ error: 'O nome do canal precisa de pelo menos 3 letras.' });
+  if (channels.filter((c) => c.ownerPhone === phone).length >= CHANNELS_PER_OWNER) return res.status(400).json({ error: `Cada pessoa pode ter até ${CHANNELS_PER_OWNER} canais.` });
+  if (channels.some((c) => c.name.toLowerCase() === name.toLowerCase())) return res.status(409).json({ error: 'Já existe um canal com esse nome.' });
+  const ch = { id: 'ch_' + crypto.randomBytes(6).toString('hex'), name, description, emoji, ownerPhone: phone, followers: [], createdAt: new Date().toISOString(), lastPostAt: null };
+  channels.push(ch);
+  saveChannelsLocal();
+  res.json({ channel: channelInfo(ch, phone) });
+});
+app.get('/api/channels/:id', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const ch = findChannelFor(req, res, phone); if (!ch) return;
+  const posts = channelPosts.filter((p) => p.channelId === ch.id).slice(-50).reverse().map((p) => channelPostForViewer(p, phone));
+  res.json({ channel: channelInfo(ch, phone), posts });
+});
+app.post('/api/channels/:id/follow', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const ch = findChannelFor(req, res, phone); if (!ch) return;
+  if (ch.ownerPhone === phone) return res.status(400).json({ error: 'Este canal é teu.' });
+  if (!ch.followers.includes(phone)) { ch.followers.push(phone); saveChannelsLocal(); }
+  res.json({ channel: channelInfo(ch, phone) });
+});
+app.delete('/api/channels/:id/follow', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const ch = findChannelFor(req, res, phone); if (!ch) return;
+  ch.followers = ch.followers.filter((p) => p !== phone);
+  saveChannelsLocal();
+  res.json({ channel: channelInfo(ch, phone) });
+});
+app.post('/api/channels/:id/posts', rateLimit({ name: 'channel-post', windowMs: 60 * 60 * 1000, max: 30, message: 'Demasiadas publicações seguidas.' }), (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const ch = findChannelFor(req, res, phone); if (!ch) return;
+  if (ch.ownerPhone !== phone) return res.status(403).json({ error: 'Só quem criou o canal pode publicar.' });
+  const text = String(req.body?.text || '').trim().slice(0, 2000);
+  let media = null;
+  if (req.body?.mediaUrl) {
+    if (!isAllowedFeedMediaUrl(req.body.mediaUrl)) return res.status(400).json({ error: 'Ficheiro inválido. Envia a foto pela app.' });
+    media = { url: String(req.body.mediaUrl), type: req.body.mediaType === 'video' ? 'video' : 'image' };
+  }
+  if (!text && !media) return res.status(400).json({ error: 'Escreve alguma coisa ou junta uma foto.' });
+  const post = { id: 'cp_' + crypto.randomBytes(8).toString('hex'), channelId: ch.id, text, media, createdAt: new Date().toISOString(), reactions: {} };
+  channelPosts.push(post);
+  const mine = channelPosts.filter((p) => p.channelId === ch.id);
+  if (mine.length > CHANNEL_POSTS_KEEP) { const drop = new Set(mine.slice(0, mine.length - CHANNEL_POSTS_KEEP).map((p) => p.id)); channelPosts = channelPosts.filter((p) => !drop.has(p.id)); }
+  ch.lastPostAt = post.createdAt;
+  saveChannelPostsLocal(); saveChannelsLocal();
+  for (const f of ch.followers) {
+    if (!channelVisibleTo(ch, f)) continue;
+    deliverToPhone(f, 'channel_post', { channelId: ch.id, channelName: ch.name, post: channelPostForViewer(post, f) });
+    addNotification(f, { type: 'channel', channelId: ch.id, text: `${ch.emoji} ${ch.name}: ${(text || '📷 Foto').slice(0, 90)}` });
+  }
+  res.json({ post: channelPostForViewer(post, phone) });
+});
+app.post('/api/channels/:id/posts/:postId/react', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const ch = findChannelFor(req, res, phone); if (!ch) return;
+  const post = channelPosts.find((p) => p.id === req.params.postId && p.channelId === ch.id);
+  if (!post) return res.status(404).json({ error: 'Publicação não encontrada.' });
+  const emoji = req.body?.emoji || null;
+  if (emoji && !CHANNEL_REACTIONS.includes(emoji)) return res.status(400).json({ error: 'Reação inválida.' });
+  const already = emoji && (post.reactions[emoji] || []).includes(phone);
+  for (const k of Object.keys(post.reactions)) { post.reactions[k] = post.reactions[k].filter((p) => p !== phone); if (!post.reactions[k].length) delete post.reactions[k]; }
+  if (emoji && !already) (post.reactions[emoji] = post.reactions[emoji] || []).push(phone);
+  saveChannelPostsLocal();
+  res.json({ post: channelPostForViewer(post, phone) });
+});
+app.delete('/api/channels/:id/posts/:postId', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const ch = findChannelFor(req, res, phone); if (!ch) return;
+  if (ch.ownerPhone !== phone && !isAdminPhone(phone)) return res.status(403).json({ error: 'Só quem criou o canal pode apagar.' });
+  channelPosts = channelPosts.filter((p) => !(p.id === req.params.postId && p.channelId === ch.id));
+  saveChannelPostsLocal();
+  res.json({ ok: true });
+});
+app.delete('/api/channels/:id', (req, res) => {
+  const phone = feedSessionPhone(req, res); if (!phone) return;
+  const ch = findChannelFor(req, res, phone); if (!ch) return;
+  if (ch.ownerPhone !== phone && !isAdminPhone(phone)) return res.status(403).json({ error: 'Só quem criou o canal o pode apagar.' });
+  channels = channels.filter((c) => c.id !== ch.id);
+  channelPosts = channelPosts.filter((p) => p.channelId !== ch.id);
+  saveChannelsLocal(); saveChannelPostsLocal();
+  res.json({ ok: true });
+});
+
+// ==================== SALAS DE ÁUDIO (estado em memória; eventos aroom_* no socket) ====================
+// Conversa só de voz: até AROOM_MAX_SPEAKERS pessoas a falar e as restantes a
+// ouvir (máx. AROOM_MAX_MEMBERS). Quem ouve pode levantar a mão; quem criou a
+// sala dá (ou tira) a palavra. Áudio por WebRTC: cada pessoa que fala envia o
+// microfone diretamente a cada pessoa da sala — o servidor só passa a sinalização.
+const AROOM_MAX_SPEAKERS = 6;
+const AROOM_MAX_MEMBERS = 30;
+const audioRooms = {}; // id -> { id, title, hostPhone, hostSocketId, createdAt, members: Map(socketId -> { phone, role, muted, hand }) }
+function aroomInfo(r) {
+  const speakers = [...r.members.values()].filter((m) => m.role === 'speaker').map((m) => accounts[m.phone]?.name || '—');
+  return { id: r.id, title: r.title, createdAt: r.createdAt, count: r.members.size, speakers, host: { phone: r.hostPhone, name: accounts[r.hostPhone]?.name || '—' } };
+}
+function aroomState(r) {
+  return { id: r.id, title: r.title, hostSocketId: r.hostSocketId, host: { phone: r.hostPhone, name: accounts[r.hostPhone]?.name || '—' },
+    members: [...r.members.entries()].map(([sid, m]) => ({ socketId: sid, name: accounts[m.phone]?.name || '—', avatarUrl: accounts[m.phone]?.avatarUrl || null, role: m.role, muted: m.muted, hand: m.hand, host: sid === r.hostSocketId })) };
+}
+function aroomBroadcast(r) { io.to('aroom:' + r.id).emit('aroom_state', aroomState(r)); }
+function endAudioRoom(roomId, reason) {
+  const r = audioRooms[roomId];
+  if (!r) return;
+  io.to('aroom:' + roomId).emit('aroom_ended', { roomId, reason });
+  io.in('aroom:' + roomId).socketsLeave('aroom:' + roomId);
+  for (const p of feedAudience(r.hostPhone)) deliverToPhone(p, 'aroom_ended', { roomId, reason });
+  delete audioRooms[roomId];
+}
+function leaveAudioRoom(socket, roomId) {
+  const r = audioRooms[roomId];
+  if (!r || !r.members.has(socket.id)) return;
+  if (socket.id === r.hostSocketId) return endAudioRoom(roomId, 'quem criou a sala saiu');
+  r.members.delete(socket.id);
+  socket.leave('aroom:' + roomId);
+  io.to('aroom:' + roomId).emit('aroom_member_left', { roomId, socketId: socket.id });
+  aroomBroadcast(r);
+}
+
 // ==================== NOTIFICAÇÕES, GUARDADOS, PERFIL E PESQUISA (feed) ====================
 // Notificações: gostos/reações e comentários nas tuas publicações, menções @ no
 // feed e avisos das linhas que segues. Guardadas por pessoa (as últimas 100) em
@@ -5648,7 +5841,7 @@ app.get('/api/feed', (req, res) => {
     if (query && !postMatchesQuery(p, query)) continue; // pesquisa / #hashtag
     if (canSeePostsOf(phone, p.authorPhone)) out.push(postForViewer(p, phone));
   }
-  res.json({ posts: out, reactions: FEED_REACTIONS, hasMore: out.length === limit, mediaUploads: !!(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) });
+  res.json({ posts: out, reactions: FEED_REACTIONS, hasMore: out.length === limit, mediaUploads: getCloudinaryConfig().configured });
 });
 app.post('/api/feed', rateLimit({ name: 'feed-post', windowMs: 60 * 60 * 1000, max: 30, message: 'Demasiadas publicações seguidas.' }), (req, res) => {
   const phone = feedSessionPhone(req, res); if (!phone) return;
@@ -5795,11 +5988,29 @@ app.get('/api/translate', async (req, res) => {
 // para ninguém conseguir usar a assinatura para outra coisa — e só a quem tem
 // sessão. A assinatura vale 1 hora (regra do Cloudinary). Limite do plano grátis
 // do Cloudinary: 100 MB por vídeo, 10 MB por foto.
+// Configuração do Cloudinary: aceita as 3 variáveis (CLOUDINARY_CLOUD_NAME,
+// CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET) ou só CLOUDINARY_URL
+// (cloudinary://CHAVE:SEGREDO@NOME), que é o que o painel do Cloudinary mostra.
+// Valores de exemplo copiados do painel (com <your_api_key>) contam como "não
+// configurado", com um aviso claro em vez do erro "Invalid api_key".
+function getCloudinaryConfig() {
+  const clean = (v) => String(v || '').trim().replace(/^CLOUDINARY_[A-Z_]+=/, '').trim();
+  let cloudName = clean(process.env.CLOUDINARY_CLOUD_NAME), apiKey = clean(process.env.CLOUDINARY_API_KEY), apiSecret = clean(process.env.CLOUDINARY_API_SECRET);
+  const urls = [process.env.CLOUDINARY_URL, process.env.CLOUDINARY_API_KEY, process.env.CLOUDINARY_API_SECRET].map(clean).filter((v) => v.startsWith('cloudinary://'));
+  for (const u of urls) {
+    const m = u.match(/^cloudinary:\/\/([^:]+):([^@]+)@(.+)$/);
+    if (m) { apiKey = m[1]; apiSecret = m[2]; cloudName = cloudName && !cloudName.startsWith('cloudinary://') ? cloudName : m[3]; break; }
+  }
+  const placeholder = [cloudName, apiKey, apiSecret].some((v) => /<[^>]*>|your_api|api_key|api_secret/i.test(v));
+  const configured = !!(cloudName && apiKey && apiSecret) && !placeholder;
+  return { configured, placeholder, cloudName, apiKey, apiSecret };
+}
 app.post('/api/upload/sign', rateLimit({ name: 'upload-sign', windowMs: 60 * 60 * 1000, max: 60, message: 'Demasiados envios seguidos.' }), (req, res) => {
   const token = req.headers['x-auth-token'] || req.body?.token;
   if (!token || !sessions[token]) return res.status(401).json({ error: 'Sessão inválida. Volta a entrar na app.' });
-  const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } = process.env;
-  if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_API_KEY || !CLOUDINARY_API_SECRET) return res.json({ configured: false });
+  const cfg = getCloudinaryConfig();
+  if (!cfg.configured) return res.json({ configured: false, error: cfg.placeholder ? 'O Cloudinary está mal configurado no servidor: as variáveis têm o texto de exemplo (<your_api_key>) em vez das chaves verdadeiras.' : undefined });
+  const CLOUDINARY_CLOUD_NAME = cfg.cloudName, CLOUDINARY_API_KEY = cfg.apiKey, CLOUDINARY_API_SECRET = cfg.apiSecret;
   const timestamp = Math.floor(Date.now() / 1000);
   const folder = 'nadio-feed';
   const signature = crypto.createHash('sha1').update(`folder=${folder}&timestamp=${timestamp}${CLOUDINARY_API_SECRET}`).digest('hex');
@@ -5810,8 +6021,9 @@ app.post('/api/upload/sign', rateLimit({ name: 'upload-sign', windowMs: 60 * 60 
 app.post('/api/upload', async (req, res) => {
   const { fileData } = req.body || {};
   if (!fileData) return res.status(400).json({ error: 'Sem ficheiro.' });
-  const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } = process.env;
-  if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_API_KEY || !CLOUDINARY_API_SECRET) {
+  const cfg = getCloudinaryConfig();
+  const CLOUDINARY_CLOUD_NAME = cfg.cloudName, CLOUDINARY_API_KEY = cfg.apiKey, CLOUDINARY_API_SECRET = cfg.apiSecret;
+  if (!cfg.configured) {
     return res.json({ success: false, configured: false }); // o cliente usa o base64 normalmente, sem erro
   }
   // Só quem tem sessão iniciada pode enviar para o Cloudinary da app (senão
@@ -6748,6 +6960,80 @@ const HANGMAN_WORDS = [
 function computeHangmanMask(word, guessedLetters) {
   return word.split('').map((l) => (guessedLetters.includes(l) ? l : '_')).join('');
 }
+// ==================== 4 EM LINHA E QUIZ ====================
+// 4 em Linha: tabuleiro de 7 colunas × 6 linhas (índice = linha * 7 + coluna,
+// linha 0 em cima). Quiz: 5 perguntas iguais para os dois; cada pessoa responde
+// ao seu ritmo e só no fim se veem as respostas certas e as do adversário
+// (sanitizeChatGame esconde-as até lá, para ninguém copiar).
+function connect4Winner(board) {
+  const at = (r, c) => (r >= 0 && r < 6 && c >= 0 && c < 7 ? board[r * 7 + c] : null);
+  for (let r = 0; r < 6; r++) for (let c = 0; c < 7; c++) {
+    const v = at(r, c);
+    if (!v) continue;
+    for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+      if (at(r + dr, c + dc) === v && at(r + 2 * dr, c + 2 * dc) === v && at(r + 3 * dr, c + 3 * dc) === v) return v;
+    }
+  }
+  return board.every(Boolean) ? 'draw' : null;
+}
+const QUIZ_QUESTIONS = [
+  { q: 'Qual é a capital de Portugal?', o: ['Porto', 'Lisboa', 'Coimbra', 'Braga'], a: 1 },
+  { q: 'Qual é a capital de Espanha?', o: ['Barcelona', 'Sevilha', 'Madrid', 'Valência'], a: 2 },
+  { q: 'Qual é a capital de Cabo Verde?', o: ['Mindelo', 'Praia', 'Sal', 'Assomada'], a: 1 },
+  { q: 'Qual é a capital de Angola?', o: ['Luanda', 'Benguela', 'Huambo', 'Lobito'], a: 0 },
+  { q: 'Qual é a capital do Brasil?', o: ['Rio de Janeiro', 'São Paulo', 'Salvador', 'Brasília'], a: 3 },
+  { q: 'Qual é a capital de Moçambique?', o: ['Beira', 'Nampula', 'Maputo', 'Quelimane'], a: 2 },
+  { q: 'Qual é a capital de São Tomé e Príncipe?', o: ['São Tomé', 'Santo António', 'Neves', 'Trindade'], a: 0 },
+  { q: 'Qual é o maior oceano do mundo?', o: ['Atlântico', 'Índico', 'Pacífico', 'Ártico'], a: 2 },
+  { q: 'Qual é o rio mais longo de Portugal (só em território português)?', o: ['Tejo', 'Douro', 'Mondego', 'Guadiana'], a: 2 },
+  { q: 'Quantos continentes há (no modelo mais comum)?', o: ['5', '6', '7', '8'], a: 2 },
+  { q: 'Qual é o planeta mais perto do Sol?', o: ['Vénus', 'Mercúrio', 'Marte', 'Terra'], a: 1 },
+  { q: 'Qual é o maior planeta do Sistema Solar?', o: ['Saturno', 'Júpiter', 'Neptuno', 'Terra'], a: 1 },
+  { q: 'Quantos minutos tem um dia?', o: ['1240', '1440', '1340', '1540'], a: 1 },
+  { q: 'Quanto é 7 × 8?', o: ['54', '56', '58', '64'], a: 1 },
+  { q: 'Quanto é 15% de 200?', o: ['15', '20', '30', '35'], a: 2 },
+  { q: 'Qual é o símbolo químico da água?', o: ['O2', 'H2O', 'CO2', 'HO'], a: 1 },
+  { q: 'Qual é o símbolo químico do ouro?', o: ['Ag', 'Go', 'Au', 'Or'], a: 2 },
+  { q: 'Que gás as plantas libertam na fotossíntese?', o: ['Oxigénio', 'Azoto', 'Hélio', 'Dióxido de carbono'], a: 0 },
+  { q: 'Quantos ossos tem, em média, um adulto?', o: ['106', '186', '206', '306'], a: 2 },
+  { q: 'Qual é o maior órgão do corpo humano?', o: ['Fígado', 'Pele', 'Pulmões', 'Coração'], a: 1 },
+  { q: 'Quem escreveu "Os Lusíadas"?', o: ['Fernando Pessoa', 'Luís de Camões', 'Eça de Queirós', 'José Saramago'], a: 1 },
+  { q: 'Que escritor português ganhou o Prémio Nobel da Literatura?', o: ['José Saramago', 'Miguel Torga', 'Sophia de Mello Breyner', 'Eça de Queirós'], a: 0 },
+  { q: 'Quem escreveu "Dom Quixote"?', o: ['Lorca', 'Cervantes', 'Quevedo', 'Machado'], a: 1 },
+  { q: 'Quem pintou a "Mona Lisa"?', o: ['Miguel Ângelo', 'Rafael', 'Leonardo da Vinci', 'Picasso'], a: 2 },
+  { q: 'Em que ano chegou Vasco da Gama à Índia?', o: ['1492', '1498', '1500', '1510'], a: 1 },
+  { q: 'Em que ano foi a Revolução dos Cravos?', o: ['1968', '1974', '1975', '1986'], a: 1 },
+  { q: 'Em que ano chegou o Homem à Lua?', o: ['1965', '1969', '1972', '1959'], a: 1 },
+  { q: 'Quantos jogadores tem uma equipa de futebol em campo?', o: ['9', '10', '11', '12'], a: 2 },
+  { q: 'De quantos em quantos anos há Jogos Olímpicos de verão?', o: ['2', '3', '4', '5'], a: 2 },
+  { q: 'Que país ganhou o Euro 2016 de futebol?', o: ['França', 'Alemanha', 'Portugal', 'Espanha'], a: 2 },
+  { q: 'Qual é a língua mais falada como língua materna no mundo?', o: ['Inglês', 'Espanhol', 'Mandarim', 'Hindi'], a: 2 },
+  { q: 'Em quantos continentes se fala português como língua oficial?', o: ['2', '3', '4', '5'], a: 2 },
+  { q: 'Qual é a moeda do Japão?', o: ['Yuan', 'Won', 'Iene', 'Rupia'], a: 2 },
+  { q: 'Qual é a montanha mais alta do mundo?', o: ['K2', 'Evereste', 'Kilimanjaro', 'Monte Branco'], a: 1 },
+  { q: 'Qual é o ponto mais alto de Portugal?', o: ['Serra da Estrela (Torre)', 'Montanha do Pico', 'Pico Ruivo', 'Gerês'], a: 1 },
+  { q: 'Qual é o animal terrestre mais rápido?', o: ['Leão', 'Chita', 'Cavalo', 'Gazela'], a: 1 },
+  { q: 'Quantas patas tem uma aranha?', o: ['6', '8', '10', '12'], a: 1 },
+  { q: 'Qual é o maior mamífero do mundo?', o: ['Elefante africano', 'Baleia-azul', 'Girafa', 'Tubarão-baleia'], a: 1 },
+  { q: 'Quantas cores tem o arco-íris (na divisão tradicional)?', o: ['5', '6', '7', '8'], a: 2 },
+  { q: 'A que temperatura ferve a água ao nível do mar?', o: ['90 °C', '100 °C', '110 °C', '120 °C'], a: 1 }
+];
+function pickQuizQuestions(n) {
+  const idx = QUIZ_QUESTIONS.map((_, i) => i);
+  for (let i = idx.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [idx[i], idx[j]] = [idx[j], idx[i]]; }
+  return idx.slice(0, n);
+}
+function sanitizeChatGame(g) {
+  if (!g || g.type !== 'quiz') return g;
+  const out = { type: 'quiz', players: g.players, winner: g.winner, questions: g.questions.map((i) => ({ q: QUIZ_QUESTIONS[i].q, o: QUIZ_QUESTIONS[i].o })),
+    progress: Object.fromEntries(g.players.map((p) => [p, (g.answers[p] || []).length])) };
+  if (g.winner) {
+    out.correct = g.questions.map((i) => QUIZ_QUESTIONS[i].a);
+    out.answers = g.answers;
+    out.scores = Object.fromEntries(g.players.map((p) => [p, g.answers[p].filter((a, k) => a === out.correct[k]).length]));
+  }
+  return out;
+}
 function sanitizeHangmanGame(game) {
   const { word, ...publicFields } = game;
   return { ...publicFields, maskedWord: computeHangmanMask(word, game.guessedLetters), wordLength: word.length, ...(game.winner ? { revealedWord: word } : {}) };
@@ -7472,6 +7758,7 @@ io.on('connection', (socket) => {
     const history = (messagesByRoom[roomId] || []).map((m) => {
       if (m.game?.type === 'uno') return { ...m, game: sanitizeUnoGame(m.game, user.phone) };
       if (m.game?.type === 'hangman') return { ...m, game: sanitizeHangmanGame(m.game) };
+      if (m.game?.type === 'quiz') return { ...m, game: sanitizeChatGame(m.game) };
       if (m.poll) return { ...m, poll: sanitizePollForViewer(m.poll, user.phone) };
       return m;
     });
@@ -7487,6 +7774,8 @@ io.on('connection', (socket) => {
 
   socket.on('send_message', async (data) => {
     if (!data?.chatId) return;
+    // 4 em Linha e Quiz só podem ser criados pelo servidor (start_chat_game).
+    if (data.game && ['connect4', 'quiz'].includes(data.game.type)) delete data.game;
     const group = groups[data.chatId];
     const myPhone = users[socket.id]?.phone;
     // Mesma proteção do 'join_room': numa conversa 1-para-1 (dm_...), só quem
@@ -7708,7 +7997,7 @@ io.on('connection', (socket) => {
     const myPhone = users[socket.id]?.phone;
     if (!msgs || !myPhone) return;
     const msg = msgs.find((m) => m.id === data.messageId);
-    if (!msg?.game || msg.game.type === 'checkers' || msg.game.winner || msg.game.board[data.cell]) return;
+    if (!msg?.game || (msg.game.type && msg.game.type !== 'tictactoe') || msg.game.winner || msg.game.board[data.cell]) return;
     const myMark = msg.game.players[0] === myPhone ? 'X' : (msg.game.players[1] === myPhone ? 'O' : null);
     if (!myMark || myMark !== msg.game.turn) return;
     msg.game.board[data.cell] = myMark;
@@ -9348,8 +9637,157 @@ io.on('connection', (socket) => {
     if (live && live.hostSocketId === socket.id) endLive(live.id, 'terminado');
   });
 
+  // ==================== SALAS DE ÁUDIO ====================
+  socket.on('aroom_create', (data, ack) => {
+    const myPhone = users[socket.id]?.phone;
+    if (!myPhone || !accounts[myPhone]) return ack && ack({ error: 'Sessão inválida.' });
+    for (const [id, r] of Object.entries(audioRooms)) if (r.hostPhone === myPhone || r.members.has(socket.id)) { if (r.hostPhone === myPhone) endAudioRoom(id, 'nova sala'); else leaveAudioRoom(socket, id); }
+    const room = { id: 'ar_' + crypto.randomBytes(6).toString('hex'), title: String(data?.title || '').trim().slice(0, 80) || `Sala de ${accounts[myPhone].name}`, hostPhone: myPhone, hostSocketId: socket.id, createdAt: new Date().toISOString(), members: new Map() };
+    room.members.set(socket.id, { phone: myPhone, role: 'speaker', muted: false, hand: false });
+    audioRooms[room.id] = room;
+    socket.join('aroom:' + room.id);
+    const info = aroomInfo(room);
+    for (const p of feedAudience(myPhone)) {
+      deliverToPhone(p, 'aroom_started', info);
+      addNotification(p, { type: 'aroom', from: myPhone, roomId: room.id, text: `🎙️ ${accounts[myPhone].name} abriu uma sala de áudio: ${room.title}` });
+    }
+    log(`🎙️ ${accounts[myPhone].name} abriu uma sala de áudio`, 'AROOM');
+    if (ack) ack({ state: aroomState(room) });
+  });
+  socket.on('aroom_list', (data, ack) => {
+    const myPhone = users[socket.id]?.phone;
+    if (ack) ack({ rooms: Object.values(audioRooms).filter((r) => myPhone && canSeePostsOf(myPhone, r.hostPhone)).map(aroomInfo) });
+  });
+  socket.on('aroom_join', (data, ack) => {
+    const myPhone = users[socket.id]?.phone;
+    const r = audioRooms[data?.roomId];
+    if (!myPhone || !r) return ack && ack({ error: 'Esta sala já terminou.' });
+    if (!canSeePostsOf(myPhone, r.hostPhone)) return ack && ack({ error: 'Só os contactos de quem criou a sala podem entrar.' });
+    if (!r.members.has(socket.id)) {
+      if (r.members.size >= AROOM_MAX_MEMBERS) return ack && ack({ error: `Esta sala já está cheia (${AROOM_MAX_MEMBERS} pessoas).` });
+      r.members.set(socket.id, { phone: myPhone, role: 'listener', muted: true, hand: false });
+      socket.join('aroom:' + r.id);
+    }
+    // Cada pessoa que fala começa a enviar o áudio a quem acabou de entrar.
+    for (const [sid, m] of r.members) if (m.role === 'speaker' && sid !== socket.id) io.to(sid).emit('aroom_connect', { roomId: r.id, peer: socket.id });
+    aroomBroadcast(r);
+    if (ack) ack({ state: aroomState(r) });
+  });
+  socket.on('aroom_hand', (data) => {
+    const r = audioRooms[data?.roomId];
+    const m = r && r.members.get(socket.id);
+    if (!m || m.role === 'speaker') return;
+    m.hand = !!data.up;
+    aroomBroadcast(r);
+    if (m.hand) io.to(r.hostSocketId).emit('aroom_hand_raised', { roomId: r.id, name: accounts[m.phone]?.name || '—' });
+  });
+  socket.on('aroom_mute', (data) => {
+    const r = audioRooms[data?.roomId];
+    const m = r && r.members.get(socket.id);
+    if (!m || m.role !== 'speaker') return;
+    m.muted = !!data.muted;
+    aroomBroadcast(r);
+  });
+  // Dar/tirar a palavra: quem criou a sala a qualquer pessoa; cada pessoa pode
+  // deixar de falar por iniciativa própria.
+  socket.on('aroom_set_role', (data, ack) => {
+    const r = audioRooms[data?.roomId];
+    if (!r) return ack && ack({ error: 'Esta sala já terminou.' });
+    const target = data.socketId;
+    const m = r.members.get(target);
+    const isHost = socket.id === r.hostSocketId;
+    if (!m || (!isHost && !(target === socket.id && data.role === 'listener'))) return ack && ack({ error: 'Só quem criou a sala pode dar a palavra.' });
+    if (target === r.hostSocketId && data.role !== 'speaker') return ack && ack({ error: 'Quem criou a sala fala sempre.' });
+    if (data.role === 'speaker') {
+      if (m.role === 'speaker') return ack && ack({ ok: true });
+      if ([...r.members.values()].filter((x) => x.role === 'speaker').length >= AROOM_MAX_SPEAKERS) return ack && ack({ error: `Já há ${AROOM_MAX_SPEAKERS} pessoas a falar (o máximo).` });
+      m.role = 'speaker'; m.hand = false; m.muted = false;
+      io.to(target).emit('aroom_role', { roomId: r.id, role: 'speaker', peers: [...r.members.keys()].filter((sid) => sid !== target) });
+    } else {
+      if (m.role !== 'speaker') return ack && ack({ ok: true });
+      m.role = 'listener'; m.muted = true;
+      io.to(target).emit('aroom_role', { roomId: r.id, role: 'listener', peers: [] });
+      io.to('aroom:' + r.id).emit('aroom_speaker_stopped', { roomId: r.id, socketId: target });
+    }
+    aroomBroadcast(r);
+    if (ack) ack({ ok: true });
+  });
+  socket.on('aroom_signal', (data) => {
+    const r = audioRooms[data?.roomId];
+    if (!r || !data.to || !r.members.has(socket.id) || !r.members.has(data.to)) return;
+    io.to(data.to).emit('aroom_signal', { roomId: r.id, from: socket.id, data: data.data });
+  });
+  socket.on('aroom_leave', (data) => leaveAudioRoom(socket, data?.roomId));
+  socket.on('aroom_end', (data) => {
+    const r = audioRooms[data?.roomId];
+    if (r && r.hostSocketId === socket.id) endAudioRoom(r.id, 'terminada');
+  });
+
+  // ==================== 4 EM LINHA E QUIZ (jogos dentro da conversa) ====================
+  // Criados pelo servidor (não pelo cliente) para ninguém poder começar com o
+  // tabuleiro viciado; jogadas validadas aqui. Seguem o formato dos outros jogos
+  // (a mensagem guarda o jogo; 'game_updated' atualiza toda a gente na conversa).
+  socket.on('start_chat_game', async (data) => {
+    const myPhone = users[socket.id]?.phone;
+    if (!myPhone || !data?.chatId || !Array.isArray(data.players) || !['connect4', 'quiz'].includes(data.type)) return;
+    const user = users[socket.id];
+    if (!user.rooms || !user.rooms.has(data.chatId)) return;
+    const isGroup = !!groups[data.chatId];
+    let players = [...new Set(data.players.filter((p) => typeof p === 'string' && p))];
+    players = [myPhone, ...players.filter((p) => p !== myPhone)].slice(0, 2);
+    if (players.length !== 2) return;
+    const game = data.type === 'connect4'
+      ? { type: 'connect4', board: Array(42).fill(null), players, turn: 'X', winner: null, last: null }
+      : { type: 'quiz', players, questions: pickQuizQuestions(5), answers: { [players[0]]: [], [players[1]]: [] }, winner: null };
+    const msg = {
+      id: data.type + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), chatId: data.chatId, sender: user.name || 'Alguém', senderPhone: myPhone,
+      toPhone: isGroup ? undefined : players[1], text: '', time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), game
+    };
+    if (!messagesByRoom[data.chatId]) messagesByRoom[data.chatId] = [];
+    messagesByRoom[data.chatId].push(msg);
+    if (messagesByRoom[data.chatId].length > MAX_HISTORY_PER_ROOM) messagesByRoom[data.chatId] = messagesByRoom[data.chatId].slice(-MAX_HISTORY_PER_ROOM);
+    if (isDbConnected) await MessageModel.create({ ...msg }).catch((e) => console.error('Erro Mongo (criar jogo):', e.message));
+    else saveMessagesLocal();
+    io.to(data.chatId).emit('receive_message', { ...msg, game: sanitizeChatGame(game) });
+  });
+  socket.on('chat_game_move', async (data) => {
+    const msgs = messagesByRoom[data?.chatId];
+    const myPhone = users[socket.id]?.phone;
+    if (!msgs || !myPhone) return;
+    const msg = msgs.find((m) => m.id === data.messageId);
+    const g = msg?.game;
+    if (!g || g.winner || !g.players.includes(myPhone)) return;
+    if (g.type === 'connect4') {
+      const col = Number(data.col);
+      if (!Number.isInteger(col) || col < 0 || col > 6) return;
+      const myMark = g.players[0] === myPhone ? 'X' : 'O';
+      if (g.turn !== myMark) return;
+      let row = -1;
+      for (let r = 5; r >= 0; r--) if (!g.board[r * 7 + col]) { row = r; break; }
+      if (row < 0) return; // coluna cheia
+      g.board[row * 7 + col] = myMark;
+      g.last = row * 7 + col;
+      g.winner = connect4Winner(g.board);
+      g.turn = myMark === 'X' ? 'O' : 'X';
+    } else if (g.type === 'quiz') {
+      const mine = g.answers[myPhone];
+      const choice = Number(data.choice);
+      if (mine.length >= g.questions.length || !Number.isInteger(choice) || choice < 0 || choice > 3) return;
+      mine.push(choice);
+      if (g.players.every((p) => g.answers[p].length >= g.questions.length)) {
+        const score = (p) => g.answers[p].filter((a, i) => a === QUIZ_QUESTIONS[g.questions[i]].a).length;
+        const [s0, s1] = g.players.map(score);
+        g.winner = s0 === s1 ? 'draw' : (s0 > s1 ? 'X' : 'O');
+      }
+    } else return;
+    if (isDbConnected) await MessageModel.updateOne({ id: msg.id }, { game: g }).catch((e) => console.error('Erro Mongo (jogo):', e.message));
+    else saveMessagesLocal();
+    io.to(data.chatId).emit('game_updated', { chatId: data.chatId, messageId: msg.id, game: sanitizeChatGame(g) });
+  });
+
   socket.on('disconnect', () => {
     for (const [id, l] of Object.entries(lives)) { if (l.hostSocketId === socket.id) endLive(id, 'ligação perdida'); else if (l.viewers.has(socket.id)) leaveLive(socket, id); }
+    for (const id of Object.keys(audioRooms)) leaveAudioRoom(socket, id);
     const user = users[socket.id];
     if (user) {
       user.rooms.forEach((room) => socket.to(room).emit('user_left', user.name));
@@ -9382,9 +9820,11 @@ connectDatabase().then(async () => {
   await loadStoredSessions();
   await initPush();
 
-  const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } = process.env;
-  if (CLOUDINARY_CLOUD_NAME && CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET) {
-    console.log(`☁️ Cloudinary ligado (cloud "${CLOUDINARY_CLOUD_NAME}") — fotos/áudios/documentos passam a ser guardados lá, não em base64.`);
+  const cloudCfg = getCloudinaryConfig();
+  if (cloudCfg.placeholder) {
+    console.log('⚠️ Cloudinary MAL configurado: as variáveis CLOUDINARY_* têm o texto de exemplo (<your_api_key>/<your_api_secret>) em vez das chaves verdadeiras.');
+  } else if (cloudCfg.configured) {
+    console.log(`☁️ Cloudinary ligado (cloud "${cloudCfg.cloudName}") — fotos/áudios/documentos passam a ser guardados lá, não em base64.`);
   } else {
     console.log('⚠️ Cloudinary não configurado — fotos/áudios/documentos continuam em base64 (ver secção "Ficheiros em armazenamento externo" no README).');
   }

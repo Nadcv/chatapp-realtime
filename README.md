@@ -242,6 +242,36 @@ endereços novos (rtpafrica.rtp.pt) e, em último caso, o RSS do Google Notícia
   - Máximo de 15 pessoas a ver ao mesmo tempo, porque cada uma usa o upload de quem transmite.
   - Durante o direto: contador de quem está a ver, chat, corações, trocar de câmara e silenciar o microfone. Quando o direto termina, quem está a ver é avisado.
 
+### 📣 Canais públicos, 🎙️ salas de áudio e novos jogos
+- **Canais** (📇 → Canais, ou no Feed): qualquer pessoa ou negócio cria um canal, até 3 por pessoa. Outras pessoas seguem-no e recebem as publicações em tempo real, com notificação.
+  - Só quem criou o canal publica (texto e foto); os seguidores reagem com 👍 ❤️ 😂 😮 😢 🙏.
+  - Os seguidores não se veem uns aos outros, só aparece o número.
+  - Quem foi bloqueado pelo dono do canal não o vê.
+  - Os dados ficam em `channels.json` e `channel-posts.json`, também guardados no MongoDB. Ficam as últimas 200 publicações de cada canal.
+- **Salas de áudio** (📇 → Salas de áudio, ou no Feed): conversa só de voz com os teus contactos, que recebem uma notificação.
+  - Quem abre a sala fala e dá a palavra a quem levanta a mão ✋, tocando na pessoa. Também a pode tirar.
+  - Até 6 pessoas a falar e 30 na sala.
+  - O áudio vai por WebRTC diretamente de quem fala para cada pessoa da sala, usando os servidores TURN da app. O servidor só passa a sinalização.
+  - Quem fala pode silenciar o microfone ou deixar de falar. Se quem criou a sala sair, a sala termina.
+- **Jogos na conversa** (🎮): juntam-se aos que já existiam (Galo, Damas, UNO, Xadrez e Forca).
+  - **4 em Linha:** 🔴 contra 🟡.
+  - **Quiz:** 5 perguntas de cultura geral iguais para os dois. As respostas certas e as do adversário só aparecem no fim.
+  - Os dois jogos são criados e validados pelo servidor, por isso não dá para fazer batota.
+
+### "Tenho de criar a conta outra vez" — a base de dados não está ligada
+Se o ecrã de entrada mostrar **"⚠️ Servidor sem base de dados ligada"**, o servidor está a guardar tudo em ficheiros. No Render grátis, esses ficheiros apagam-se sempre que o servidor reinicia: depois de cerca de 15 minutos sem uso, ou a cada deploy. Com eles vão-se as contas, as mensagens e o feed.
+- O motivo aparece no aviso e em `https://<a-tua-app>/api/status`, que nunca mostra senhas.
+- Causas mais comuns:
+  1. A variável `MONGO_URI` não está definida no Render (Environment).
+  2. Ainda tem `<password>` no texto, em vez da senha verdadeira do utilizador da base de dados.
+  3. No MongoDB Atlas, em **Network Access**, falta permitir `0.0.0.0/0`. O Render não tem um IP fixo.
+- Depois de corrigir, o servidor reinicia sozinho no Render. A partir daí, as contas criadas ficam guardadas para sempre.
+
+### Fotos e vídeos: "Cloudinary: Invalid api_key"
+- Põe no Render as três variáveis com os valores verdadeiros do painel do Cloudinary: `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` e `CLOUDINARY_API_SECRET`.
+- Em alternativa, define só `CLOUDINARY_URL=cloudinary://CHAVE:SEGREDO@NOME`, que a app também aceita.
+- Não deixes o texto de exemplo `<your_api_key>`. Se isso acontecer, a app avisa logo, sem tentar enviar.
+
 ## Roadmap (próximos passos)
 - [ ] **Domínio próprio** (ex.: `nadio.pt`/`nadio.app`, ~1–10 €/ano) — pago,
   fica para mais tarde. Com ele: endereço sem "onrender.com" e o Resend passa a
